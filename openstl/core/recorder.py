@@ -22,7 +22,6 @@ class Recorder:
             self.decrease_time = 0
         else:
             self.decrease_time += 1
-        # return self.decrease_time <= self.early_stop_time if early_stop else 0
         return True if early_stop else 0
 
     def save_checkpoint(self, val_loss, model, path):

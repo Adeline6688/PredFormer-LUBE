@@ -20,14 +20,6 @@ except AttributeError:
 
 
 class Base_method(object):
-    """Base Method.
-
-    This class defines the basic functions of a video prediction (VP)
-    method training and testing. Any VP method that inherits this class
-    should at least define its own `train_one_epoch`, `vali_one_epoch`,
-    and `test_one_epoch` function.
-
-    """
 
     def __init__(self, args, device, steps_per_epoch):
         super(Base_method, self).__init__()
@@ -45,14 +37,12 @@ class Base_method(object):
             self.rank, self.world_size = 0, 1
         self.clip_value = self.args.clip_grad
         self.clip_mode = self.args.clip_mode if self.clip_value is not None else None
-        # setup automatic mixed-precision (AMP) loss scaling and op casting
-        self.amp_autocast = suppress  # do nothing
+        self.amp_autocast = suppress
         self.loss_scaler = None
-        # setup metrics
         if 'weather' in self.args.dataname:
             self.metric_list, self.spatial_norm = ['mse', 'rmse', 'mae'], True
         elif 'tec' in self.args.dataname:
-            self.metric_list, self.spatial_norm = ['mse', 'mae'], True
+            self.metric_list, self.spatial_norm = ['mse', 'mae', 'rmse'], True
         else:
             self.metric_list, self.spatial_norm = ['mse', 'mae'], False
 
@@ -64,7 +54,6 @@ class Base_method(object):
             self.args, self.args.epoch, self.model, steps_per_epoch)
 
     def _init_distributed(self):
-        """Initialize DDP training"""
         if self.args.fp16 and has_native_amp:
             self.amp_autocast = torch.cuda.amp.autocast
             self.loss_scaler = NativeScaler()
@@ -77,54 +66,38 @@ class Base_method(object):
                                find_unused_parameters=self.args.find_unused_parameters)
 
     def train_one_epoch(self, runner, train_loader, **kwargs):
-        """Train the model with train_loader.
-
-        Args:
-            runner: the trainer of methods.
-            train_loader: dataloader of train.
-        """
         raise NotImplementedError
 
     def _predict(self, batch_x, batch_y, **kwargs):
-        """Forward the model.
-
-        Args:
-            batch_x, batch_y: testing samples and groung truth.
-        """
         raise NotImplementedError
 
     def _dist_forward_collect(self, data_loader, length=None, gather_data=False):
-        """Forward and collect predictios in a distributed manner.
-
-        Args:
-            data_loader: dataloader of evaluation.
-            length (int): Expected length of output arrays.
-            gather_data (bool): Whether to gather raw predictions and inputs.
-
-        Returns:
-            results_all (dict(np.ndarray)): The concatenated outputs.
-        """
-        # preparation
         results = []
         length = len(data_loader.dataset) if length is None else length
         if self.rank == 0:
             prog_bar = ProgressBar(len(data_loader))
 
-        # loop
-        for idx, (batch_x, batch_y) in enumerate(data_loader):
+        for idx, batch in enumerate(data_loader):
+            if isinstance(batch, (list, tuple)) and len(batch) == 3:
+                batch_x, batch_y, batch_cond = batch
+            else:
+                batch_x, batch_y = batch
+                batch_cond = None
             if idx == 0:
                 part_size = batch_x.shape[0]
             with torch.no_grad():
                 batch_x, batch_y = batch_x.to(self.device), batch_y.to(self.device)
-                pred_y = self._predict(batch_x, batch_y)
+                if batch_cond is not None:
+                    batch_cond = batch_cond.to(self.device)
+                    pred_y = self._predict(batch_x, batch_y, cond=batch_cond)
+                else:
+                    pred_y = self._predict(batch_x, batch_y)
 
-            if gather_data:  # return raw datas
-                # Denormalize data when saving for test results
+            if gather_data:
                 pred_np = pred_y.cpu().numpy()
                 true_np = batch_y.cpu().numpy()
                 input_np = batch_x.cpu().numpy()
 
-                # Apply denormalization if mean and std are available
                 if data_loader.dataset.mean is not None and data_loader.dataset.std is not None:
                     pred_np = pred_np * data_loader.dataset.std + data_loader.dataset.mean
                     true_np = true_np * data_loader.dataset.std + data_loader.dataset.mean
@@ -132,11 +105,17 @@ class Base_method(object):
 
                 results.append(dict(zip(['inputs', 'preds', 'trues'],
                                         [input_np, pred_np, true_np])))
-            else:  # return metrics
-                eval_res, _ = metric(pred_y.cpu().numpy(), batch_y.cpu().numpy(),
+            else:
+                if pred_y.dim() == 5 and pred_y.size(2) == 2:
+                    pred_eval = 0.5 * (pred_y[:, :, 0:1, :, :] + pred_y[:, :, 1:2, :, :])
+                else:
+                    pred_eval = pred_y
+
+                eval_res, _ = metric(pred_eval.cpu().numpy(), batch_y.cpu().numpy(),
                                      data_loader.dataset.mean, data_loader.dataset.std,
                                      metrics=self.metric_list, spatial_norm=self.spatial_norm, return_log=False)
-                eval_res['loss'] = self.criterion(pred_y, batch_y).cpu().numpy()
+                mse_loss = torch.nn.functional.mse_loss(pred_eval, batch_y)
+                eval_res['loss'] = mse_loss.cpu().numpy()
                 for k in eval_res.keys():
                     eval_res[k] = eval_res[k].reshape(1)
                 results.append(eval_res)
@@ -146,33 +125,19 @@ class Base_method(object):
             if self.rank == 0:
                 prog_bar.update()
 
-        # post gather tensors
         results_all = {}
         for k in results[0].keys():
             results_cat = np.concatenate([batch[k] for batch in results], axis=0)
-            # gether tensors by GPU (it's no need to empty cache)
             results_gathered = gather_tensors_batch(results_cat, part_size=min(part_size * 8, 16))
             results_strip = np.concatenate(results_gathered, axis=0)[:length]
             results_all[k] = results_strip
         return results_all
 
     def _nondist_forward_collect(self, data_loader, length=None, gather_data=False):
-        """Forward and collect predictios.
-
-        Args:
-            data_loader: dataloader of evaluation.
-            length (int): Expected length of output arrays.
-            gather_data (bool): Whether to gather raw predictions and inputs.
-
-        Returns:
-            results_all (dict(np.ndarray)): The concatenated outputs.
-        """
-        # preparation
         results = []
         prog_bar = ProgressBar(len(data_loader))
         length = len(data_loader.dataset) if length is None else length
 
-        # loop
         for idx, batch in enumerate(data_loader):
             with torch.no_grad():
                 if isinstance(batch, (list, tuple)) and len(batch) == 3:
@@ -187,15 +152,12 @@ class Base_method(object):
                 else:
                     pred_y = self._predict(batch_x, batch_y)
 
-            if gather_data:  # return raw datas
-                # Denormalize data when saving for test results
+            if gather_data:
                 pred_np = pred_y.cpu().numpy()
                 true_np = batch_y.cpu().numpy()
                 input_np = batch_x.cpu().numpy()
 
-                # Apply denormalization if mean and std are available
                 if data_loader.dataset.mean is not None and data_loader.dataset.std is not None:
-                    # Convert mean and std to the same data type as the arrays
                     mean = data_loader.dataset.mean.astype(pred_np.dtype)
                     std = data_loader.dataset.std.astype(pred_np.dtype)
 
@@ -205,11 +167,17 @@ class Base_method(object):
 
                 results.append(dict(zip(['inputs', 'preds', 'trues'],
                                         [input_np, pred_np, true_np])))
-            else:  # return metrics
-                eval_res, _ = metric(pred_y.cpu().numpy(), batch_y.cpu().numpy(),
+            else:
+                if pred_y.dim() == 5 and pred_y.size(2) == 2:
+                    pred_eval = 0.5 * (pred_y[:, :, 0:1, :, :] + pred_y[:, :, 1:2, :, :])
+                else:
+                    pred_eval = pred_y
+
+                eval_res, _ = metric(pred_eval.cpu().numpy(), batch_y.cpu().numpy(),
                                      data_loader.dataset.mean, data_loader.dataset.std,
                                      metrics=self.metric_list, spatial_norm=self.spatial_norm, return_log=False)
-                eval_res['loss'] = self.criterion(pred_y, batch_y).cpu().numpy()
+                mse_loss = torch.nn.functional.mse_loss(pred_eval, batch_y)
+                eval_res['loss'] = mse_loss.cpu().numpy()
                 for k in eval_res.keys():
                     eval_res[k] = eval_res[k].reshape(1)
                 results.append(eval_res)
@@ -218,23 +186,12 @@ class Base_method(object):
             if self.args.empty_cache:
                 torch.cuda.empty_cache()
 
-        # post gather tensors
         results_all = {}
         for k in results[0].keys():
             results_all[k] = np.concatenate([batch[k] for batch in results], axis=0)
         return results_all
 
     def vali_one_epoch(self, runner, vali_loader, **kwargs):
-        """Evaluate the model with val_loader.
-
-        Args:
-            runner: the trainer of methods.
-            val_loader: dataloader of validation.
-
-        Returns:
-            list(tensor, ...): The list of predictions and losses.
-            eval_log(str): The string of metrics.
-        """
         self.model.eval()
         if self.dist and self.world_size > 1:
             results = self._dist_forward_collect(vali_loader, len(vali_loader.dataset), gather_data=False)
@@ -251,15 +208,6 @@ class Base_method(object):
         return results, eval_log
 
     def test_one_epoch(self, runner, test_loader, **kwargs):
-        """Evaluate the model with test_loader.
-
-        Args:
-            runner: the trainer of methods.
-            test_loader: dataloader of testing.
-
-        Returns:
-            list(tensor, ...): The list of inputs and predictions.
-        """
         self.model.eval()
         if self.dist and self.world_size > 1:
             results = self._dist_forward_collect(test_loader, gather_data=True)
@@ -269,13 +217,6 @@ class Base_method(object):
         return results
 
     def current_lr(self) -> Union[List[float], Dict[str, List[float]]]:
-        """Get current learning rates.
-
-        Returns:
-            list[float] | dict[str, list[float]]: Current learning rates of all
-            param groups. If the runner has a dict of optimizers, this method
-            will return a dict.
-        """
         lr: Union[List[float], Dict[str, List[float]]]
         if isinstance(self.model_optim, torch.optim.Optimizer):
             lr = [group['lr'] for group in self.model_optim.param_groups]
@@ -289,14 +230,6 @@ class Base_method(object):
         return lr
 
     def clip_grads(self, params, norm_type: float = 2.0):
-        """ Dispatch to gradient clipping method
-
-        Args:
-            parameters (Iterable): model parameters to clip
-            value (float): clipping value/factor/norm, mode dependant
-            mode (str): clipping mode, one of 'norm', 'value', 'agc'
-            norm_type (float): p-norm, default 2.0
-        """
         if self.clip_mode is None:
             return
         if self.clip_mode == 'norm':

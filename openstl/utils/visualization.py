@@ -11,22 +11,14 @@ import matplotlib.pyplot as plt
 def imshow(img: Union[str, np.ndarray],
            win_name: str = '',
            wait_time: int = 0):
-    """Show an image.
-
-    Args:
-        img (str or ndarray): The image to be displayed.
-        win_name (str): The window name.
-        wait_time (int): Value of waitKey param.
-    """
     if isinstance(img, str):
         img = cv2.imread(img)
     assert isinstance(img, np.ndarray)
     cv2.imshow(win_name, img)
-    if wait_time == 0:  # prevent from hanging if windows was closed
+    if wait_time == 0:
         while True:
             ret = cv2.waitKey(1)
             closed = cv2.getWindowProperty(win_name, cv2.WND_PROP_VISIBLE) < 1
-            # if user closed window or if some key pressed
             if closed or ret != -1:
                 break
     else:
@@ -34,7 +26,6 @@ def imshow(img: Union[str, np.ndarray],
 
 
 def plot_world_map(out_path=None):
-    """plot the world map with Basemap"""
     try:
         from mpl_toolkits.basemap import Basemap
     except:
@@ -52,26 +43,20 @@ def plot_world_map(out_path=None):
 
 
 def get_mpl_colormap(cmap_name):
-    """mapping matplotlib cmap to cv2"""
     cmap = plt.get_cmap(cmap_name)
 
-    # Initialize the matplotlib color map
     sm = plt.cm.ScalarMappable(cmap=cmap)
 
-    # Obtain linear color range
     color_range = sm.to_rgba(np.linspace(0, 1, 256), bytes=True)[:,2::-1]
 
     return color_range.reshape(256, 1, 3)
 
 def show_video_line(data, ncols, vmax=0.6, vmin=0.0, cmap='viridis', norm=None, cbar=False, format='png', out_path=None, use_rgb=False):
-    """generate images with a video sequence"""
     fig, axes = plt.subplots(nrows=1, ncols=ncols, figsize=(3.25 * ncols, 3))
     plt.subplots_adjust(wspace=0.01, hspace=0)
 
     if len(data.shape) > 3:
         data = data.swapaxes(1,2).swapaxes(2,3)
-    # vmin = np.min(data)
-    # vmax = np.max(data)
     images = []
     if ncols == 1:
         if use_rgb:
@@ -102,7 +87,6 @@ def show_video_line(data, ncols, vmax=0.6, vmin=0.0, cmap='viridis', norm=None, 
 
 
 def show_video_gif_multiple(prev, true, pred, vmax=0.6, vmin=0.0, cmap='gray', norm=None, out_path=None, use_rgb=False):
-    """generate gif with a video sequence"""
 
     def swap_axes(x):
         if len(x.shape) > 3:
@@ -154,7 +138,6 @@ def show_video_gif_multiple(prev, true, pred, vmax=0.6, vmin=0.0, cmap='gray', n
 
 
 def show_video_gif_single(data, out_path=None, use_rgb=False):
-    """generate gif with a video sequence"""
     images = []
     if len(data.shape) > 3:
         data=data.swapaxes(1, 2).swapaxes(2, 3)
@@ -178,18 +161,6 @@ def show_heatmap_on_image(img: np.ndarray,
                           colormap: int = cv2.COLORMAP_JET,
                           image_weight: float = 0.5,
                           image_binary: bool = False) -> np.ndarray:
-    """ This function overlays the cam mask on the image as an heatmap.
-    By default the heatmap is in BGR format.
-
-        img: The base image in RGB or BGR format.
-        mask: The cam mask.
-        use_rgb: Whether to use an RGB or BGR heatmap, this should be set to True if 'img' is in RGB format.
-        colormap: The OpenCV colormap to be used.
-        image_weight: The final result is image_weight * img + (1-image_weight) * mask.
-        image_binary: Whether to binarize the image.
-
-    returns: The default image with the cam overlay.
-    """
     if mask.shape[0] != img.shape[1]:
         mask = cv2.resize(mask, (img.shape[1], img.shape[0]))
     heatmap = cv2.applyColorMap(np.uint8(255 * mask), colormap)
@@ -216,7 +187,6 @@ def show_heatmap_on_image(img: np.ndarray,
     return np.uint8(255 * cam)
 
 def show_taxibj_error(heatmap, cmap='viridis', title=None, out_path=None, vis_channel=None):
-    """ploting heatmap to show or save of TaxiBJ"""
     if vis_channel is not None:
         vis_channel = 0 if vis_channel < 0 else vis_channel
     else:
@@ -226,24 +196,13 @@ def show_taxibj_error(heatmap, cmap='viridis', title=None, out_path=None, vis_ch
     ret_img = list()
     if len(heatmap.shape) == 3:
         heatmap = heatmap[np.newaxis, :]
-    # print(heatmap)
-    # print(f"1 heatmap Min: {heatmap.min()}, Max: {heatmap.max()}, Mean: {heatmap.mean()}")
     heatmap = heatmap*10
-    # print(f"2 heatmap Min: {heatmap.min()}, Max: {heatmap.max()}, Mean: {heatmap.mean()}")
     for i in range(heatmap.shape[0]):
-        # print('error')
-        # plot heatmap with cmap
         vis_img = heatmap[i, vis_channel, :, :, np.newaxis]   
-        # print(f"1 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
         vis_img = cv2.resize(np.uint8(255 * vis_img), (256, 256)).squeeze()
-        # print(f"2 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
         vis_img = cv2.applyColorMap(np.uint8(vis_img), cmap)
-        # print(f"3 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
         vis_img = np.float32(vis_img) / 255
-        # print(f"4 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
-        # vis_img = vis_img / np.max(vis_img) # 注释
         vis_img = np.uint8(255 * vis_img)
-        # print(f"5 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
 
         ret_img.append(vis_img[np.newaxis, :])
         if out_path is not None:
@@ -257,7 +216,6 @@ def show_taxibj_error(heatmap, cmap='viridis', title=None, out_path=None, vis_ch
         return ret_img[0]
     
 def show_taxibj(heatmap, cmap='viridis', title=None, out_path=None, vis_channel=None):
-    """ploting heatmap to show or save of TaxiBJ"""
     if vis_channel is not None:
         vis_channel = 0 if vis_channel < 0 else vis_channel
     else:
@@ -269,19 +227,11 @@ def show_taxibj(heatmap, cmap='viridis', title=None, out_path=None, vis_channel=
         heatmap = heatmap[np.newaxis, :]
 
     for i in range(heatmap.shape[0]):
-        # print('pred')
-        # plot heatmap with cmap
         vis_img = heatmap[i, vis_channel, :, :, np.newaxis]   
-        # print(f"1 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
         vis_img = cv2.resize(np.uint8(255 * vis_img), (256, 256)).squeeze()
-        # print(f"2 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
         vis_img = cv2.applyColorMap(np.uint8(vis_img), cmap)
-        # print(f"3 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
         vis_img = np.float32(vis_img) / 255
-        # print(f"4 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
-        # vis_img = vis_img / np.max(vis_img) # 注释
         vis_img = np.uint8(255 * vis_img)
-        # print(f"5 vis_img Min: {vis_img.min()}, Max: {vis_img.max()}")
 
         ret_img.append(vis_img[np.newaxis, :])
         if out_path is not None:
@@ -297,7 +247,6 @@ def show_taxibj(heatmap, cmap='viridis', title=None, out_path=None, vis_channel=
 
 def show_weather_bench(heatmap, src_img=None, cmap='GnBu', title=None,
                        out_path=None, vis_channel=None):
-    """fusing src_img and heatmap to show or save of Weather Bench"""
     if not isinstance(src_img, np.ndarray):
         if src_img is None:
             plot_world_map('tmp.png')
@@ -332,19 +281,6 @@ def show_weather_bench(heatmap, src_img=None, cmap='GnBu', title=None,
         return ret_img[0]
 
 def show_weather_bench_error(heatmap, cmap='GnBu', title=None, out_path=None, vis_channel=None):
-    """
-    Display or save the error heatmap for Weather Bench without overlaying a world map.
-    
-    Args:
-        heatmap: The error heatmap data.
-        cmap: The color map to use for visualization (default: 'GnBu').
-        title: Optional title for display.
-        out_path: Path to save the visualization (default: None).
-        vis_channel: The channel to visualize (default: None).
-    
-    Returns:
-        The visualized heatmap as a NumPy array.
-    """
     if vis_channel is not None:
         vis_channel = 0 if vis_channel < 0 else vis_channel
     else:
@@ -355,7 +291,6 @@ def show_weather_bench_error(heatmap, cmap='GnBu', title=None, out_path=None, vi
         heatmap = heatmap[np.newaxis, :]
     print(f"1 heatmap Min: {heatmap.min()}, Max: {heatmap.max()}, Mean: {heatmap.mean()}")
     heatmap = heatmap*3
-    # print(f"2 heatmap Min: {heatmap.min()}, Max: {heatmap.max()}, Mean: {heatmap.mean()}")
     for i in range(heatmap.shape[0]):
         vis_img = show_heatmap(
             heatmap[i, vis_channel, ...], colormap=get_mpl_colormap(cmap)
@@ -372,16 +307,6 @@ def show_weather_bench_error(heatmap, cmap='GnBu', title=None, out_path=None, vi
         return ret_img[0]
 
 def show_heatmap(mask: np.ndarray, colormap: int = cv2.COLORMAP_JET) -> np.ndarray:
-    """
-    Generate a heatmap from the given mask without overlaying on an image.
-    
-    Args:
-        mask: The heatmap data to visualize.
-        colormap: The OpenCV colormap to use (default: COLORMAP_JET).
-    
-    Returns:
-        The heatmap as a NumPy array.
-    """
     heatmap = cv2.applyColorMap(np.uint8(255 * mask), colormap)
     heatmap = np.float32(heatmap) / 255
     heatmap = heatmap / np.max(heatmap)

@@ -1,84 +1,64 @@
-# -*- coding: utf-8 -*-
 method = 'PredFormer'
 
 model_config = {
-    'height': 70,   #匹配纬度格式  （纬度一共有几个格子）
-    'width': 70,    #匹配经度格式  （京都一共有几个格子）
-    'in_channels': 1,   # TEC
-    'out_channels': 1,  # 仅预测 TEC
-    'pre_seq': 36,  #用过去的36步
-    'aft_seq': 12,   #预测未来12步
+    'height': 75,
+    'width': 75,
+    'in_channels': 1,
+    'out_channels': 2,
+    'pre_seq': 27,
+    'aft_seq': 1,
     'patch_size': 5,
     'dim': 256,
     'heads': 8,
     'dim_head': 32,
-    'dropout': 0.1,
-    'attn_dropout': 0.1,
-    'drop_path': 0.25,
-    'scale_dim': 2,
+    'dropout': 0.0,
+    'attn_dropout': 0.0,
+    'drop_path': 0.0,
+    'scale_dim': 4,
     'depth': 1,
-    'Ndepth': 2,
+    'cond_dim': 4,
 }
-# 明确输入形状 (T, C, H, W)，用于 FLOPs 统计的 dummy 输入
-in_shape = [36, 1, 70, 70]
+
+in_shape = [27, 1, 75, 75]
+pre_seq_length = 27
+aft_seq_length = 1
+total_length = 28
+batch_size = 4
+val_batch_size = 4
+num_workers = 4
+stride = 1
+epoch = 100
+opt = 'adamw'
+lr = 3e-4
+weight_decay = 1e-4
+opt_betas = (0.9, 0.999)
+sched = 'cosine'
+min_lr = 1e-6
+warmup_epoch = 0
+lube_delta = 0.1
+lube_gamma = 0.3
+lube_beta = 100.0
+data_root = "/media/scw4750/liuxiuhan/jingxilong/lele-data/2010-2017"
+
 dataset = dict(
     name='tec',
-    data_root='/media/scw4750/liuxiuhan/jingxilong/lele-data/2010-2017',
-    input_length=36,
-    output_length=12,
-    batch_size=4,  #改16改成了4
+    data_root="/media/scw4750/liuxiuhan/jingxilong/lele-data/2010-2017",
+    input_length=27,
+    output_length=1,
+    batch_size=4,
     num_workers=4,
-    # 多变量输入（二值化KP、F10.7）
-    use_aux_vars=False,
-    aux_csv="E:\华为杯比赛\dst_binary.csv",  # kp f10.7
-
+    use_aux_vars=True,
+    aux_csv="/media/scw4750/liuxiuhan/jingxilong/lele-data/2010-2017-2021.csv",
     aux_date_col='Date',
-    aux_kp_col='KP',
     aux_f107_col='F10.7',
-    # 时间范围配置
-    train_time=['20100101', '20111231'],
-    val_time=['20120101', '20121231'],
-    test_time=['20130101', '20131231'],
+    aux_kp_col='KP',
+    aux_dst_col='Dst',
+    aux_imf_col='Bz',
+    frames_per_day=12,
+    train_time=['20140101', '20191231'],
+    val_time=['20200101', '20201231'],
+    test_time=['20210101', '20211231'],
 )
 
-# 训练配置
-trainer = dict(
-    type='BaseTrainer',
-    max_epochs=100,
-    save_freq=10,
-    log_freq=100,
-    val_freq=1,
-    use_amp=True,
-    clip_grad=1.0,
-    clip_mode='norm',
-    use_distributed=False,
-    device='cuda',
-)
-
-# 优化器配置
-optimizer = dict(
-    type='AdamW',
-    lr=1e-4,
-    weight_decay=1e-4,
-    betas=(0.9, 0.999),
-)
-
-# 学习率调度器
-scheduler = dict(
-    type='CosineAnnealingLR',
-    T_max=100,
-    eta_min=1e-6,
-)
-
-# 损失函数
-criterion = dict(
-    type='MSELoss',
-)
-
-# 评估指标
-metrics = ['mse', 'mae', 'rmse']
-
-# 其他配置
 use_prefetcher = False
 use_augment = False
-stride = 12

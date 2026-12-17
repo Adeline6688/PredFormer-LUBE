@@ -31,11 +31,14 @@ dataset_parameters = {
         'metrics': ['mse', 'mae', 'ssim', 'psnr'],
     },
     'tec': {
-        'in_shape': [36, 1, 70, 70],                   #第一个参数的设定要和用过去多少时间步相同
-        'input_length': 36,
-        'output_length': 12,
+        'in_shape': [27, 1, 75, 75],
+        'pre_seq_length': 27,
+        'aft_seq_length': 1,
+        'total_length': 28,
+        'input_length': 27,
+        'output_length': 1,
         'data_name': 'tec',
-        'train_time': ['20100101', '20111231'], 'val_time': ['20120101', '20121231'], 'test_time': ['20130101', '20131231'],
+        'train_time': ['20140101', '20191231'], 'val_time': ['20200101', '20201231'], 'test_time': ['20210101', '20211231'],
         'metrics': ['mse', 'mae', 'rmse'],
     },
     'noisymmnist': {
@@ -97,7 +100,7 @@ dataset_parameters = {
         'data_name': 'kinetics600',
         'metrics': ['mse', 'mae', 'ssim', 'psnr', 'lpips'],
     },
-    **dict.fromkeys(['weather', 'weather_t2m_5_625'], {  # 2m_temperature
+    **dict.fromkeys(['weather', 'weather_t2m_5_625'], {
         'in_shape': [12, 1, 32, 64],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -106,7 +109,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     }),
-    'weather_mv_4_28_s6_5_625': {  # multi-variant weather bench, 4->28 (7 days)
+    'weather_mv_4_28_s6_5_625': {
         'in_shape': [4, 12, 32, 64],
         'pre_seq_length': 4,
         'aft_seq_length': 28,
@@ -119,7 +122,7 @@ dataset_parameters = {
         'level': [150, 500, 850],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_mv_4_4_s6_5_625': {  # multi-variant weather bench, 4->4 (1 day)
+    'weather_mv_4_4_s6_5_625': {
         'in_shape': [4, 12, 32, 64],
         'pre_seq_length': 4,
         'aft_seq_length': 4,
@@ -132,7 +135,7 @@ dataset_parameters = {
         'level': [150, 500, 850],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_r_5_625': {  # relative_humidity
+    'weather_r_5_625': {
         'in_shape': [12, 1, 32, 64],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -141,7 +144,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_uv10_5_625': {  # u10+v10, component_of_wind
+    'weather_uv10_5_625': {
         'in_shape': [12, 2, 32, 64],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -150,7 +153,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_tcc_5_625': {  # total_cloud_cover
+    'weather_tcc_5_625': {
         'in_shape': [12, 1, 32, 64],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -159,7 +162,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_t2m_1_40625': {  # relative_humidity
+    'weather_t2m_1_40625': {
         'in_shape': [12, 1, 128, 256],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -168,7 +171,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_r_1_40625': {  # relative_humidity
+    'weather_r_1_40625': {
         'in_shape': [12, 1, 128, 256],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -177,7 +180,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_uv10_1_40625': {  # u10+v10, component_of_wind
+    'weather_uv10_1_40625': {
         'in_shape': [12, 2, 128, 256],
         'pre_seq_length': 12,
         'aft_seq_length': 12,
@@ -186,7 +189,7 @@ dataset_parameters = {
         'train_time': ['2010', '2015'], 'val_time': ['2016', '2016'], 'test_time': ['2017', '2018'],
         'metrics': ['mse', 'rmse', 'mae'],
     },
-    'weather_tcc_1_40625': {  # total_cloud_cover
+    'weather_tcc_1_40625': {
         'in_shape': [12, 1, 128, 256],
         'pre_seq_length': 12,
         'aft_seq_length': 12,

@@ -1,306 +1,236 @@
 import os
 import os.path as osp
+import random
 import numpy as np
 import pandas as pd
 import torch
 from torch.utils.data import Dataset
 import torch.nn.functional as F
 from openstl.datasets.utils import create_loader
-import random
 
 
 class TECDataset(Dataset):
-    def __init__(self, data_root, train_time,
-                 pre_seq_length, aft_seq_length,
-                 step=1, mean=None, std=None,
-                 use_augment=False, stride=12,
-                 use_aux_vars=False, aux_csv=None, aux_date_col='Date', aux_kp_col='KP', aux_f107_col='F10.7', **kwargs):
-        """
-        完整修正版TECDataset
-
-        Args:
-            data_root (str): CSV文件目录路径
-            training_time (list): 时间范围 ['起始日期', '结束日期']
-            pre_seq_length (int): 输入序列长度（如12）
-            aft_seq_length (int): 输出序列长度（如6）
-            step (int): 时间步长采样间隔
-            mean/std (np.array): 预计算的标准化参数
-            use_augment (bool): 是否启用数据增强
-            stride (int): 步长
-            ​**kwargs: 接收其他可能传入的参数（保持兼容性）
-        """
-        # 参数转换
-        idx_in = list(range(-pre_seq_length + 1, 1))  # pre_seq_length=4 → [-3,-2,-1,0]
-        idx_out = list(range(1, aft_seq_length + 1))  # aft_seq_length=3 → [1,2,3]
-
-        # 转换为numpy数组
-        self.idx_in = np.array(idx_in)
-        self.idx_out = np.array(idx_out)
-
-        # 初始化基础参数
+    def __init__(self, data_root, train_time, pre_seq_length, aft_seq_length,
+                 step=1, mean=None, std=None, use_augment=False, stride=1,
+                 use_aux_vars=False, aux_csv=None, aux_date_col='Date',
+                 aux_kp_col='KP', aux_f107_col='F10.7', aux_dst_col='Dst', aux_imf_col='Bz',
+                 target_height=75, target_width=75, frames_per_day=12,
+                 aux_mean=None, aux_std=None, **kwargs):
         self.data_root = data_root
         self.train_time = train_time
+        self.pre_seq_length = pre_seq_length
+        self.aft_seq_length = aft_seq_length
         self.step = step
         self.mean = mean
         self.std = std
         self.use_augment = use_augment
         self.stride = stride
-        # 辅助变量（KP、F10.7）
         self.use_aux_vars = use_aux_vars
         self.aux_csv = aux_csv
         self.aux_date_col = aux_date_col
         self.aux_kp_col = aux_kp_col
         self.aux_f107_col = aux_f107_col
-
-        # 初始化网格系统
-        self.lon_grid = np.arange(-165, 180.1, 5)  # 经度55-175°，步长5°
-        self.lat_grid = np.arange(87.5, -85.1, -2.5)  # 87.5 到 -85（包含-85）
-        self.shape = (len(self.lat_grid), len(self.lon_grid))
-
-        # 加载数据
-        self.file_list = self._load_file_list()
+        self.aux_dst_col = aux_dst_col
+        self.aux_imf_col = aux_imf_col
+        self.target_height = target_height
+        self.target_width = target_width
+        self.frames_per_day = frames_per_day
+        self.aux_mean = None if aux_mean is None else np.asarray(aux_mean, dtype=np.float32)
+        self.aux_std = None if aux_std is None else np.asarray(aux_std, dtype=np.float32)
+        self.lon_grid = np.arange(-165, 180.1, 5)
+        self.lat_grid = np.arange(87.5, -85.1, -2.5)
+        self.file_list = self._load_file_list()[::self.step]
         self.index_keys = [osp.splitext(f)[0] for f in self.file_list]
-
-        # 若启用辅助变量，先加载并对齐 KP/F10.7，供随后数据拼接使用
-        if self.use_aux_vars and self.aux_csv is not None:
-            self.kp_series, self.f107_series = self._load_aux_series()
-        else:
-            self.kp_series, self.f107_series = None, None
-
-        # 加载栅格数据，并在需要时与辅助变量拼接通道
         self.data = self._load_all_data()
-
-        # 计算有效索引范围
-        self.valid_idx = np.array(
-            range(-self.idx_in[0], len(self.data) - self.idx_out[-1] - 1, self.stride)
-        )
-
-        #print("所有窗口起点索引 self.valid_idx:", self.valid_idx)
-        #print("窗口起点数量:", len(self.valid_idx))
+        if self.use_aux_vars and self.aux_csv is not None:
+            self.aux = self._load_aux_series()
+        else:
+            self.aux = None
+        self.group_indices = self._build_groups()
+        self.samples = self._build_samples()
 
     def _load_file_list(self):
-        """加载符合时间范围的CSV文件列表（适配 20100101_UT00 格式）"""
         all_files = sorted([f for f in os.listdir(self.data_root) if f.endswith('.csv')])
-
         filtered_files = []
-        for f in all_files:
-            try:
-                # 提取文件名中的日期部分（例如：20100101）
-                date_part = f.split('_')[0]  # 提取 '20100101'
-                if len(date_part) == 8 and self.train_time[0] <= date_part <= self.train_time[1]:
-                    filtered_files.append(f)
-            except Exception as e:
-                print(f"跳过文件 {f} (解析错误: {str(e)})")
-                continue
-
+        for name in all_files:
+            date_part = name.split('_')[0]
+            if len(date_part) == 8 and self.train_time[0] <= date_part <= self.train_time[1]:
+                filtered_files.append(name)
         if not filtered_files:
-            raise ValueError(f"在 {self.data_root} 中没有找到 {self.train_time} 范围内的CSV文件")
+            raise ValueError('no csv files in %s for %s' % (self.data_root, self.train_time))
         return filtered_files
 
+    def _resolve_col(self, df, preferred, aliases):
+        lookup = {str(c).strip().lower(): c for c in df.columns}
+        for name in [preferred, *aliases]:
+            key = str(name).strip().lower()
+            if key in lookup:
+                return lookup[key]
+        raise ValueError('missing column %s, available %s' % (preferred, list(df.columns)))
+
     def _load_aux_series(self):
-        """加载辅助变量CSV，并与 file_list 通过 Date 键对齐。
-        期望 Date 列格式与文件基名一致（如 20100101_UT00）。
-        返回与 self.data 时间维一致的 [T] 张量序列（float32）。
-        """
         df = pd.read_csv(self.aux_csv)
-        # 统一列名
-        assert self.aux_date_col in df.columns, f"aux csv缺少日期列 {self.aux_date_col}"
-        assert self.aux_kp_col in df.columns, f"aux csv缺少KP列 {self.aux_kp_col}"
-        assert self.aux_f107_col in df.columns, f"aux csv缺少F10.7列 {self.aux_f107_col}"
-        df = df[[self.aux_date_col, self.aux_kp_col, self.aux_f107_col]].copy()
-        # 转字符串键，去除空白
-        df[self.aux_date_col] = df[self.aux_date_col].astype(str).str.strip()
-        # 用文件基名顺序对齐
-        key_to_row = {k: i for i, k in enumerate(df[self.aux_date_col].tolist())}
-        aligned_kp, aligned_f = [], []
-        missing = 0
-        for key in self.index_keys[::self.step]:
+        date_col = self._resolve_col(df, self.aux_date_col, ['date', 'time', 'datetime'])
+        f107_col = self._resolve_col(df, self.aux_f107_col, ['f10.7', 'f107', 'f10_7'])
+        kp_col = self._resolve_col(df, self.aux_kp_col, ['kp', 'kp_index'])
+        dst_col = self._resolve_col(df, self.aux_dst_col, ['dst', 'dst_index'])
+        imf_col = self._resolve_col(df, self.aux_imf_col, ['bz', 'imf_bz', 'imf bz', 'bz_gsm', 'imf_bz_gsm'])
+        df = df[[date_col, f107_col, kp_col, dst_col, imf_col]].copy()
+        df[date_col] = df[date_col].astype(str).str.strip()
+        key_to_row = {}
+        for i, key in enumerate(df[date_col].tolist()):
+            key_to_row[key] = i
+        rows = []
+        prev = np.zeros(4, dtype=np.float32)
+        for key in self.index_keys:
             if key in key_to_row:
                 row = df.iloc[key_to_row[key]]
-                # 检查是否为二值化数据
-                kp_val = row[self.aux_kp_col]
-                f107_val = row[self.aux_f107_col]
-                
-                # 如果是二值化数据（只包含0和1），进行验证
-                if kp_val in [0, 1] and f107_val in [0, 1]:
-                    aligned_kp.append(int(kp_val))
-                    aligned_f.append(int(f107_val))
-                else:
-                    # 原始连续值处理
-                    aligned_kp.append(float(kp_val))
-                    aligned_f.append(float(f107_val))
-            else:
-                # 若缺失，填充为前值或0
-                prev_kp = aligned_kp[-1] if aligned_kp else 0.0
-                prev_f = aligned_f[-1] if aligned_f else 0.0
-                aligned_kp.append(prev_kp)
-                aligned_f.append(prev_f)
-                missing += 1
-        if missing > 0:
-            print(f"[TECDataset] 辅助变量对齐缺失 {missing} 条，使用前值填充。")
-        
-        kp = torch.tensor(aligned_kp, dtype=torch.float32)  # [T]
-        f107 = torch.tensor(aligned_f, dtype=torch.float32)  # [T]
-        
-        # 检查是否为二值化数据并输出统计信息
-        unique_kp = torch.unique(kp)
-        unique_f107 = torch.unique(f107)
-        if torch.all(torch.isin(unique_kp, torch.tensor([0.0, 1.0]))) and torch.all(torch.isin(unique_f107, torch.tensor([0.0, 1.0]))):
-            print(f"[TECDataset] 检测到二值化数据:")
-            print(f"  KP=1 (扰动)的数据点: {kp.sum().item()} ({kp.mean().item()*100:.2f}%)")
-            print(f"  F10.7=1 (异常)的数据点: {f107.sum().item()} ({f107.mean().item()*100:.2f}%)")
-            print(f"  同时满足KP=1和F10.7=1的数据点: {(kp * f107).sum().item()}")
-        
-        return kp, f107
+                prev = np.array([
+                    float(row[f107_col]),
+                    float(row[kp_col]),
+                    float(row[dst_col]),
+                    float(row[imf_col]),
+                ], dtype=np.float32)
+            rows.append(prev.copy())
+        aux = np.stack(rows, axis=0)
+        if self.aux_mean is None or self.aux_std is None:
+            self.aux_mean = aux.mean(axis=0).astype(np.float32)
+            self.aux_std = aux.std(axis=0).astype(np.float32)
+            self.aux_std[self.aux_std == 0] = 1.0
+        return (aux - self.aux_mean) / self.aux_std
 
     def _load_single_file(self, file_path):
-        """加载单个CSV文件"""
         df = pd.read_csv(file_path, index_col=0)
         df.columns = df.columns.astype(float)
         df.index = df.index.astype(float)
-        # 确保数据顺序与网格定义一致
         df = df.loc[self.lat_grid, self.lon_grid]
-        return df.values[np.newaxis, np.newaxis, :, :]  # [1, 1, H, W]
+        return df.values[np.newaxis, np.newaxis, :, :]
+
+    def _pad_to_target(self, data):
+        _, _, height, width = data.shape
+        if height == self.target_height and width == self.target_width:
+            return data
+        if height > self.target_height or width > self.target_width:
+            raise ValueError('grid %s is larger than target %s' % ((height, width), (self.target_height, self.target_width)))
+        out = np.zeros((data.shape[0], data.shape[1], self.target_height, self.target_width), dtype=data.dtype)
+        out[:, :, :height, :width] = data
+        return out
 
     def _load_all_data(self):
-        """加载所有数据并标准化"""
-        data = []
-        for f in self.file_list[::self.step]:  # 按步长采样
-            file_path = os.path.join(self.data_root, f)
-            data.append(self._load_single_file(file_path))
-
-        data = np.concatenate(data, axis=0)  # [T, 1, H, W]
-
-        # 不再将辅助变量拼接到图像通道，保持影像通道不变 [T, 1, H, W]
-
-        # 计算均值和标准差（如果未提供）: 按通道
+        data = [self._load_single_file(os.path.join(self.data_root, name)) for name in self.file_list]
+        data = np.concatenate(data, axis=0)
+        data = self._pad_to_target(data)
         if self.mean is None:
-            self.mean = data.mean(axis=(0, 2, 3), keepdims=True).astype(np.float32)  # [1,C,1,1]
-            self.std = data.std(axis=(0, 2, 3), keepdims=True).astype(np.float32)    # [1,C,1,1]
-            # 防止除零
+            self.mean = data.mean(axis=(0, 2, 3), keepdims=True).astype(np.float32)
+            self.std = data.std(axis=(0, 2, 3), keepdims=True).astype(np.float32)
             self.std[self.std == 0] = 1.0
-
         return (data - self.mean) / self.std
 
+    def _build_groups(self):
+        if any('_UT' in key for key in self.index_keys):
+            groups = {}
+            order = []
+            for i, key in enumerate(self.index_keys):
+                ut = key.split('_UT', 1)[1] if '_UT' in key else 'all'
+                if ut not in groups:
+                    groups[ut] = []
+                    order.append(ut)
+                groups[ut].append(i)
+            return [groups[ut] for ut in order]
+        groups = []
+        for offset in range(self.frames_per_day):
+            idx = list(range(offset, len(self.index_keys), self.frames_per_day))
+            if idx:
+                groups.append(idx)
+        return groups
+
+    def _build_samples(self):
+        samples = []
+        need = self.pre_seq_length + self.aft_seq_length
+        for group_id, idxs in enumerate(self.group_indices):
+            limit = len(idxs) - need + 1
+            for start in range(0, max(limit, 0), self.stride):
+                samples.append((group_id, start))
+        if not samples:
+            raise ValueError('no samples for pre_seq=%d aft_seq=%d' % (self.pre_seq_length, self.aft_seq_length))
+        return samples
+
     def _augment_seq(self, seqs, crop_scale=0.96):
-        """数据增强：随机裁剪+翻转"""
-        _, _, h, w = seqs.shape
+        _, _, height, width = seqs.shape
         seqs = F.interpolate(seqs, scale_factor=1 / crop_scale, mode='bilinear')
-        x = np.random.randint(0, seqs.shape[2] - h)
-        y = np.random.randint(0, seqs.shape[3] - w)
-        seqs = seqs[:, :, x:x + h, y:y + w]
+        x = np.random.randint(0, seqs.shape[2] - height)
+        y = np.random.randint(0, seqs.shape[3] - width)
+        seqs = seqs[:, :, x:x + height, y:y + width]
         if random.randint(0, 1):
             seqs = torch.flip(seqs, dims=(3,))
         return seqs
 
     def __len__(self):
-        return len(self.valid_idx)
+        return len(self.samples)
 
     def __getitem__(self, index):
-        index = self.valid_idx[index]
-        data = torch.tensor(self.data[index + self.idx_in]).float()  # [in_len, C, H, W]
-        labels = torch.tensor(self.data[index + self.idx_out]).float()  # [out_len, 1, H, W]
-
+        group_id, start = self.samples[index]
+        idxs = self.group_indices[group_id]
+        sel_in = idxs[start:start + self.pre_seq_length]
+        sel_out = idxs[start + self.pre_seq_length:start + self.pre_seq_length + self.aft_seq_length]
+        data = torch.tensor(self.data[sel_in]).float()
+        labels = torch.tensor(self.data[sel_out]).float()
         if self.use_augment:
-            len_data = len(self.idx_in)
             seqs = self._augment_seq(torch.cat([data, labels], dim=0))
-            data = seqs[:len_data]
-            labels = seqs[len_data:]
-
-        # 返回每个时间步的条件向量 [in_len, 2]（KP, F10.7），不进行图像通道拼接
-        if self.use_aux_vars and (self.kp_series is not None) and (self.f107_series is not None):
-            cond_kp = self.kp_series[index + self.idx_in]
-            cond_f = self.f107_series[index + self.idx_in]
-            cond = torch.stack([cond_kp, cond_f], dim=-1).float()  # [in_len, 2]
+            data = seqs[:self.pre_seq_length]
+            labels = seqs[self.pre_seq_length:]
+        if self.aux is not None:
+            cond = torch.tensor(self.aux[sel_in]).float()
             return data, labels, cond
-
         return data, labels
 
 
 def load_tec_data(batch_size, val_batch_size, data_root,
-                  train_time=['20100101', '20111231'],
-                  val_time=['20120101', '20121231'],
-                  test_time=['20130101', '20131231'],
-                  #idx_in=list(range(-11, 1)), idx_out=list(range(1, 13)),        #过去12步预测未来12步
-                  #idx_in=list(range(-23, 1)), idx_out=list(range(1, 13)),        #过去24步预测未来12步
-                  idx_in=list(range(-35, 1)), idx_out=list(range(1, 13)),        #过去36步预测未来1步
+                  train_time=('20140101', '20191231'),
+                  val_time=('20200101', '20201231'),
+                  test_time=('20210101', '20211231'),
+                  pre_seq_length=27, aft_seq_length=1,
                   step=1, num_workers=4, distributed=False,
-                  use_augment=False, use_prefetcher=False, stride=1, **kwargs):
-    """
-    创建TEC数据加载器（接口与WeatherBench保持一致）
-    """
-    # 透传辅助变量参数
+                  use_augment=False, use_prefetcher=False, stride=1,
+                  use_aux_vars=False, aux_csv=None, aux_date_col='Date',
+                  aux_kp_col='KP', aux_f107_col='F10.7', aux_dst_col='Dst', aux_imf_col='Bz',
+                  target_height=75, target_width=75, frames_per_day=12, **kwargs):
     aux_args = dict(
-        use_aux_vars=kwargs.get('use_aux_vars', False),
-        aux_csv=kwargs.get('aux_csv', None),
-        aux_date_col=kwargs.get('aux_date_col', 'Date'),
-        aux_kp_col=kwargs.get('aux_kp_col', 'KP'),
-        aux_f107_col=kwargs.get('aux_f107_col', 'F10.7'),
+        use_aux_vars=use_aux_vars,
+        aux_csv=aux_csv,
+        aux_date_col=aux_date_col,
+        aux_kp_col=aux_kp_col,
+        aux_f107_col=aux_f107_col,
+        aux_dst_col=aux_dst_col,
+        aux_imf_col=aux_imf_col,
+        target_height=target_height,
+        target_width=target_width,
+        frames_per_day=frames_per_day,
     )
-
     train_set = TECDataset(
-        data_root, train_time, len(idx_in), len(idx_out), step,
+        data_root, train_time, pre_seq_length, aft_seq_length, step,
         use_augment=use_augment, stride=stride, **aux_args
     )
     val_set = TECDataset(
-        data_root, val_time, len(idx_in), len(idx_out), step,
-        mean=train_set.mean, std=train_set.std, stride=stride, **aux_args
+        data_root, val_time, pre_seq_length, aft_seq_length, step,
+        mean=train_set.mean, std=train_set.std, stride=stride,
+        aux_mean=train_set.aux_mean, aux_std=train_set.aux_std, **aux_args
     )
     test_set = TECDataset(
-        data_root, test_time, len(idx_in), len(idx_out), step,
-        mean=train_set.mean, std=train_set.std, stride=stride, **aux_args
+        data_root, test_time, pre_seq_length, aft_seq_length, step,
+        mean=train_set.mean, std=train_set.std, stride=stride,
+        aux_mean=train_set.aux_mean, aux_std=train_set.aux_std, **aux_args
     )
-
-    dataloader_train = create_loader(train_set,
-                                     batch_size=batch_size,
-                                     shuffle=True, is_training=True,
-                                     pin_memory=True, drop_last=True,
-                                     num_workers=num_workers,
-                                     distributed=distributed,
-                                     use_prefetcher=use_prefetcher)
-    dataloader_vali = create_loader(val_set,
-                                    batch_size=val_batch_size,
-                                    shuffle=False, is_training=False,
-                                    pin_memory=True, drop_last=False,
-                                    num_workers=num_workers,
-                                    distributed=distributed,
-                                    use_prefetcher=use_prefetcher)
-    dataloader_test = create_loader(test_set,
-                                    batch_size=val_batch_size,
-                                    shuffle=False, is_training=False,
-                                    pin_memory=True, drop_last=False,
-                                    num_workers=num_workers,
-                                    distributed=distributed,
-                                    use_prefetcher=use_prefetcher)
-
+    dataloader_train = create_loader(
+        train_set, batch_size=batch_size, shuffle=True, is_training=True,
+        pin_memory=True, drop_last=True, num_workers=num_workers,
+        distributed=distributed, use_prefetcher=use_prefetcher)
+    dataloader_vali = create_loader(
+        val_set, batch_size=val_batch_size, shuffle=False, is_training=False,
+        pin_memory=True, drop_last=False, num_workers=num_workers,
+        distributed=distributed, use_prefetcher=use_prefetcher)
+    dataloader_test = create_loader(
+        test_set, batch_size=val_batch_size, shuffle=False, is_training=False,
+        pin_memory=True, drop_last=False, num_workers=num_workers,
+        distributed=distributed, use_prefetcher=use_prefetcher)
     return dataloader_train, dataloader_vali, dataloader_test
-
-
-# 使用示例
-if __name__ == '__main__':
-    dataloader_train, dataloader_vali, dataloader_test = load_tec_data(
-        batch_size=16,
-        val_batch_size=16,
-        data_root='/media/scw4750/liuxiuhan/jingxilong/lele-data/2010-2017',
-        # train_time=['20100101', '20101031'],
-        # val_time=['20101101', '20101231'],
-        # test_time=['20210410', '20210716'],
-        train_time=['20100101', '20111231'],
-        val_time=['20120101', '20121231'],
-        test_time=['20130101', '20131231'],
-        # idx_in=list(range(-11, 1)),
-        # idx_out=list(range(1, 2)),
-        # stride=3,                                                      # 12预测1滑动步长为3
-        # idx_in=list(range(-23, 1)),
-        # idx_out=list(range(1, 2)),
-        # stride=3,                                                      # 24预测1滑动步长为3
-        idx_in=list(range(-35, 1)),
-        idx_out=list(range(1, 13)),
-        stride=12,                                                       #36预测3滑动步长3
-
-    )
-
-    # 检查数据形状
-    for data, labels in dataloader_train:
-        print("Train batch:", data.shape, labels.shape)  # [16, 4, 1, 49, 25]
-        break

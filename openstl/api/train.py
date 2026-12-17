@@ -25,10 +25,8 @@ except ImportError:
 
 
 class BaseExperiment(object):
-    """The basic class of PyTorch training and evaluation."""
 
     def __init__(self, args, dataloaders=None):
-        """Initialize experiments (non-dist as an example)"""
         self.args = args
         self.config = self.args.__dict__
         self.device = self.args.device
@@ -45,11 +43,8 @@ class BaseExperiment(object):
         self._dist = self.args.dist
         self._early_stop = self.args.early_stop_epoch
 
-        # Initialize TensorBoard SummaryWriter
         if self._rank == 0:
             self.tb_path = self.args.tb_dir
-            # self.tb_path = osp.join(self.args.tb_dir, self.args.ex_name if not self.args.ex_name.startswith(self.args.res_dir) \
-            # else self.args.ex_name.split(self.args.res_dir+'/')[-1])
             check_dir(self.tb_path)
             self.writer = SummaryWriter(log_dir=self.tb_path)
         else:
@@ -62,7 +57,6 @@ class BaseExperiment(object):
                 self.display_method_info()
 
     def _acquire_device(self):
-        """Setup devices"""
         if self.args.use_gpu:
             self._use_gpu = True
             if self.args.dist:
@@ -81,11 +75,9 @@ class BaseExperiment(object):
         return device
 
     def _preparation(self, dataloaders=None):
-        """Preparation of environment and basic experiment setups"""
         if 'LOCAL_RANK' not in os.environ:
             os.environ['LOCAL_RANK'] = str(self.args.local_rank)
 
-        # init distributed env first, since logger depends on the dist info.
         if self.args.launcher != 'none' or self.args.dist:
             self._dist = True
         if self._dist:
@@ -95,13 +87,11 @@ class BaseExperiment(object):
                 dist_params['port'] = self.args.port
             init_dist(self.args.launcher, **dist_params)
             self._rank, self._world_size = get_dist_info()
-            # re-set gpu_ids with distributed training mode
             self._gpu_ids = range(self._world_size)
         self.device = self._acquire_device()
         if self._early_stop <= self._max_epochs // 5:
             self._early_stop = self._max_epochs * 2
 
-        # log and checkpoint
         base_dir = self.args.res_dir if self.args.res_dir is not None else 'work_dirs'
         self.path = osp.join(base_dir, self.args.ex_name if not self.args.ex_name.startswith(self.args.res_dir) \
             else self.args.ex_name.split(self.args.res_dir + '/')[-1])
@@ -123,14 +113,12 @@ class BaseExperiment(object):
                                 filename=osp.join(self.path, '{}_{}.log'.format(prefix, timestamp)),
                                 filemode='a', format='%(asctime)s - %(message)s')
 
-        # log env info
         env_info_dict = collect_env()
         env_info = '\n'.join([(f'{k}: {v}') for k, v in env_info_dict.items()])
         dash_line = '-' * 60 + '\n'
         if self._rank == 0:
             print_log('Environment info:\n' + dash_line + env_info + '\n' + dash_line)
 
-        # set random seeds
         if self._dist:
             seed = init_random_seed(self.args.seed)
             seed = seed + dist.get_rank() if self.args.diff_seed else seed
@@ -138,13 +126,9 @@ class BaseExperiment(object):
             seed = self.args.seed
         set_seed(seed)
 
-        # prepare data
         self._get_data(dataloaders)
-        # build the method
         self._build_method()
-        # build hooks
         self._build_hook()
-        # resume traing
         if self.args.auto_resume:
             self.args.resume_from = osp.join(self.checkpoints_path, 'latest.pth')
         if self.args.resume_from is not None:
@@ -155,7 +139,6 @@ class BaseExperiment(object):
         self.steps_per_epoch = len(self.train_loader)
         self.method = method_maps[self.args.method](self.args, self.device, self.steps_per_epoch)
         self.method.model.eval()
-        # setup ddp training
         if self._dist:
             self.method.model.cuda()
             if self.args.torchscript:
@@ -170,11 +153,10 @@ class BaseExperiment(object):
                 hook = hook_maps[k.lower()](**hook_cfg)
                 if hasattr(hook, 'priority'):
                     raise ValueError('"priority" is a reserved attribute for hooks')
-                hook.priority = priority  # type: ignore
-                # insert the hook to a sorted list
+                hook.priority = priority
                 inserted = False
                 for i in range(len(self._hooks) - 1, -1, -1):
-                    if priority >= self._hooks[i].priority:  # type: ignore
+                    if priority >= self._hooks[i].priority:
                         self._hooks.insert(i + 1, hook)
                         inserted = True
                         break
@@ -182,15 +164,13 @@ class BaseExperiment(object):
                     self._hooks.insert(0, hook)
 
     def call_hook(self, fn_name: str) -> None:
-        """Run hooks by the registered names"""
         for hook in self._hooks:
             getattr(hook, fn_name)(self)
 
     def _get_hook_info(self):
-        """Get hook information in each stage"""
         stage_hook_map: Dict[str, list] = {stage: [] for stage in Hook.stages}
         for hook in self._hooks:
-            priority = hook.priority  # type: ignore
+            priority = hook.priority
             classname = hook.__class__.__name__
             hook_info = f'({priority:<12}) {classname:<35}'
             for trigger_stage in hook.get_triggered_stages():
@@ -207,7 +187,6 @@ class BaseExperiment(object):
         return '\n'.join(stage_hook_infos)
 
     def _get_data(self, dataloaders=None):
-        """Prepare datasets and dataloaders"""
         if dataloaders is None:
             self.train_loader, self.vali_loader, self.test_loader = \
                 get_dataset(self.args.dataname, self.config)
@@ -219,7 +198,6 @@ class BaseExperiment(object):
         self._max_iters = self._max_epochs * len(self.train_loader)
 
     def _save(self, name=''):
-        """Saving models and meta data to checkpoints"""
         checkpoint = {
             'epoch': self._epoch + 1,
             'optimizer': self.method.model_optim.state_dict(),
@@ -229,13 +207,11 @@ class BaseExperiment(object):
         torch.save(checkpoint, osp.join(self.checkpoints_path, name + '.pth'))
 
     def _load(self, name=''):
-        """Loading models from the checkpoint"""
         filename = name if osp.isfile(name) else osp.join(self.checkpoints_path, name + '.pth')
         try:
             checkpoint = torch.load(filename)
         except:
             return
-        # OrderedDict is a subclass of dict
         if not isinstance(checkpoint, dict):
             raise RuntimeError(f'No state_dict found in checkpoint file {filename}')
         self._load_from_state_dict(checkpoint['state_dict'])
@@ -254,18 +230,15 @@ class BaseExperiment(object):
             self.method.model.load_state_dict(state_dict)
 
     def display_method_info(self):
-        """Plot the basic infomation of supported methods"""
         T, C, H, W = self.args.in_shape
-        if self.args.method in ['simvp', 'tau', 'predformer', 'predformer_geographicmask']:
-            # 对 PredFormer，优先从模型属性读取真实输入通道与空间尺寸，避免与配置不一致
-            if self.args.method in ['predformer', 'predformer_geographicmask']:
+        if self.args.method in ['simvp', 'tau', 'predformer']:
+            if self.args.method == 'predformer':
                 C = getattr(self.method.model, 'num_channels', C)
                 H = getattr(self.method.model, 'height', H)
                 W = getattr(self.method.model, 'width', W)
                 T = self.args.pre_seq_length
             input_dummy = torch.ones(1, T, C, H, W).to(self.device)
         elif self.args.method == 'crevnet':
-            # crevnet must use the batchsize rather than 1
             input_dummy = torch.ones(self.args.batch_size, 20, C, H, W).to(self.device)
         elif self.args.method == 'phydnet':
             _tmp_input1 = torch.ones(1, self.args.pre_seq_length, C, H, W).to(self.device)
@@ -305,14 +278,12 @@ class BaseExperiment(object):
         print_log('Model info:\n' + info + '\n' + flops + '\n' + fps + dash_line)
 
     def train(self):
-        """Training loops of STL methods"""
         recorder = Recorder(verbose=True, early_stop_time=min(self._max_epochs // 10, 10))
         num_updates = self._epoch * self.steps_per_epoch
         early_stop = False
         self.call_hook('before_train_epoch')
 
-        eta = 1.0  # PredRNN variants
-        # containers to record losses per epoch (rank 0 only)
+        eta = 1.0
         if self._rank == 0:
             loss_history_epochs = []
             loss_history_train = []
@@ -331,17 +302,11 @@ class BaseExperiment(object):
                 with torch.no_grad():
                     vali_loss = self.vali()
 
-                    # Learning rate adjustment
-                    # if isinstance(self.method.scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
-                    #     self.method.scheduler.step(vali_loss)
-                    # else:
-                    #     self.method.scheduler.step(epoch)
 
                 if self._rank == 0:
                     print_log(
                         'Epoch: {0}, Steps: {1} | Lr: {2:.7f} | Train Loss: {3:.7f} | Vali Loss: {4:.7f}\n'.format(
                             epoch + 1, len(self.train_loader), cur_lr, loss_mean.avg, vali_loss))
-                    # record losses
                     loss_history_epochs.append(epoch + 1)
                     loss_history_train.append(float(loss_mean.avg))
                     loss_history_val.append(float(vali_loss))
@@ -354,21 +319,18 @@ class BaseExperiment(object):
 
             if self._use_gpu and self.args.empty_cache:
                 torch.cuda.empty_cache()
-            if epoch > self._early_stop and early_stop:  # early stop training
+            if epoch > self._early_stop and early_stop:
                 print_log('Early stop training at f{} epoch'.format(epoch))
 
         if self.writer:
             self.writer.close()
 
-        # save recorded losses to disk (rank 0 only)
         if self._rank == 0:
             folder_path = osp.join(self.path, 'saved')
             check_dir(folder_path)
-            # save as numpy arrays
             np.save(osp.join(folder_path, 'epochs.npy'), np.array(loss_history_epochs, dtype=np.int32))
             np.save(osp.join(folder_path, 'train_loss.npy'), np.array(loss_history_train, dtype=np.float32))
             np.save(osp.join(folder_path, 'vali_loss.npy'), np.array(loss_history_val, dtype=np.float32))
-            # save as csv
             try:
                 import csv
                 with open(osp.join(folder_path, 'loss_history.csv'), 'w', newline='') as f:
@@ -379,15 +341,14 @@ class BaseExperiment(object):
             except Exception:
                 pass
 
-        if not check_dir(self.path):  # exit training when work_dir is removed
+        if not check_dir(self.path):
             assert False and "Exit training because work_dir is removed"
         best_model_path = osp.join(self.path, 'checkpoint.pth')
         self._load_from_state_dict(torch.load(best_model_path))
-        time.sleep(1)  # wait for some hooks like loggers to finish
+        time.sleep(1)
         self.call_hook('after_run')
 
     def vali(self):
-        """A validation loop during training"""
         self.call_hook('before_val_epoch')
         results, eval_log = self.method.vali_one_epoch(self, self.vali_loader)
         self.call_hook('after_val_epoch')
@@ -400,7 +361,6 @@ class BaseExperiment(object):
         return results['loss'].mean()
 
     def test(self):
-        """A testing loop of STL methods"""
         if self.args.test:
             best_model_path = osp.join(self.path, 'checkpoint.pth')
             self._load_from_state_dict(torch.load(best_model_path))
@@ -417,8 +377,13 @@ class BaseExperiment(object):
             channel_names = None
         else:
             metric_list, spatial_norm, channel_names = self.args.metrics, False, None
-        eval_res, eval_log = metric(results['preds'], results['trues'],
-                                    mean=None, std=None,  # Data is already denormalized in test_one_epoch
+        
+        preds_for_metric = results['preds']
+        if preds_for_metric.ndim == 5 and preds_for_metric.shape[2] == 2:
+            preds_for_metric = 0.5 * (preds_for_metric[:, :, 0:1, :, :] + preds_for_metric[:, :, 1:2, :, :])
+        
+        eval_res, eval_log = metric(preds_for_metric, results['trues'],
+                                    mean=None, std=None,
                                     metrics=metric_list, channel_names=channel_names, spatial_norm=spatial_norm)
         results['metrics'] = np.array([eval_res['mae'], eval_res['mse']])
 
@@ -430,10 +395,19 @@ class BaseExperiment(object):
             for np_data in ['metrics', 'inputs', 'trues', 'preds']:
                 np.save(osp.join(folder_path, np_data + '.npy'), results[np_data])
 
+            try:
+                preds = results['preds']
+                if preds.ndim == 5 and preds.shape[2] == 2:
+                    lower = preds[:, :, 0, :, :]
+                    upper = preds[:, :, 1, :, :]
+                    np.save(osp.join(folder_path, 'lower.npy'), lower)
+                    np.save(osp.join(folder_path, 'upper.npy'), upper)
+            except Exception as e:
+                print_log(f'Warning: failed to save lower/upper npy due to: {e}')
+
         return eval_res['mse']
 
     def inference(self):
-        """A inference loop of STL methods"""
         best_model_path = osp.join(self.path, 'checkpoint.pth')
         self._load_from_state_dict(torch.load(best_model_path))
 

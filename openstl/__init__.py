@@ -5,18 +5,6 @@ from .version import __version__
 
 
 def digit_version(version_str: str, length: int = 4):
-    """Convert a version string into a tuple of integers.
-
-    This method is usually used for comparing two versions. For pre-release
-    versions: alpha < beta < rc.
-
-    Args:
-        version_str (str): The version string.
-        length (int): The maximum number of version levels. Default: 4.
-
-    Returns:
-        tuple[int]: The version info in digits (integers).
-    """
     version = parse(version_str)
     assert version.release, f'failed to parse version {version_str}'
     release = list(version.release)
@@ -26,7 +14,6 @@ def digit_version(version_str: str, length: int = 4):
     if version.is_prerelease:
         mapping = {'a': -3, 'b': -2, 'rc': -1}
         val = -4
-        # version.pre can be None
         if version.pre:
             if version.pre[0] not in mapping:
                 warnings.warn(f'unknown prerelease version {version.pre[0]}, '

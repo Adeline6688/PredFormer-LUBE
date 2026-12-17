@@ -31,8 +31,6 @@ def _pil_interp(method):
 
 
 def convert_img(img):
-    """Converts (H, W, C) numpy.ndarray to (C, W, H) format
-    """
     if len(img.shape) == 3:
         img = img.transpose(2, 0, 1)
     if len(img.shape) == 2:
@@ -62,7 +60,6 @@ def resize_clip(clip, size, interpolation='bilinear'):
     if isinstance(clip[0], np.ndarray):
         if isinstance(size, numbers.Number):
             im_h, im_w, im_c = clip[0].shape
-            # Min spatial dim already matches minimal size
             if (im_w <= im_h and im_w == size) or (im_h <= im_w
                                                    and im_h == size):
                 return clip
@@ -80,7 +77,6 @@ def resize_clip(clip, size, interpolation='bilinear'):
     elif isinstance(clip[0], PIL.Image.Image):
         if isinstance(size, numbers.Number):
             im_w, im_h = clip[0].size
-            # Min spatial dim already matches minimal size
             if (im_w <= im_h and im_w == size) or (im_h <= im_w
                                                    and im_h == size):
                 return clip
@@ -125,11 +121,6 @@ def normalize(clip, mean, std, inplace=False):
 
 
 class Compose(object):
-    """Composes several transforms
-    Args:
-    transforms (list of ``Transform`` objects): list of transforms
-    to compose
-    """
 
     def __init__(self, transforms):
         self.transforms = transforms
@@ -141,9 +132,6 @@ class Compose(object):
 
 
 class ClipToTensor(object):
-    """Convert a list of m (H x W x C) numpy.ndarrays in the range [0, 255]
-    to a torch.FloatTensor of shape (C x m x H x W) in the range [0, 1.0]
-    """
 
     def __init__(self, channel_nb=3, div_255=True, numpy=False):
         self.channel_nb = channel_nb
@@ -151,11 +139,6 @@ class ClipToTensor(object):
         self.numpy = numpy
 
     def __call__(self, clip):
-        """
-        Args: clip (list of numpy.ndarray): clip (list of images)
-        to be converted to tensor.
-        """
-        # Retrieve shape
         if isinstance(clip[0], np.ndarray):
             h, w, ch = clip[0].shape
             assert ch == self.channel_nb, 'Got {0} instead of 3 channels'.format(
@@ -168,7 +151,6 @@ class ClipToTensor(object):
 
         np_clip = np.zeros([self.channel_nb, len(clip), int(h), int(w)])
 
-        # Convert
         for img_idx, img in enumerate(clip):
             if isinstance(img, np.ndarray):
                 pass
@@ -195,18 +177,8 @@ class ClipToTensor(object):
 
 
 class RandomHorizontalFlip(object):
-    """Horizontally flip the list of given images randomly
-    with a probability 0.5
-    """
 
     def __call__(self, clip):
-        """
-        Args:
-        img (PIL.Image or numpy.ndarray): List of images to be cropped
-        in format (h, w, c) in numpy.ndarray
-        Returns:
-        PIL.Image or numpy.ndarray: Randomly flipped clip
-        """
         if random.random() < 0.5:
             if isinstance(clip[0], np.ndarray):
                 return [np.fliplr(img) for img in clip]
@@ -221,14 +193,6 @@ class RandomHorizontalFlip(object):
 
 
 class RandomResize(object):
-    """Resizes a list of (H x W x C) numpy.ndarray to the final size
-    The larger the original image is, the more times it takes to
-    interpolate
-    Args:
-    interpolation (str): Can be one of 'nearest', 'bilinear'
-    defaults to nearest
-    size (tuple): (widht, height)
-    """
 
     def __init__(self, ratio=(3. / 4., 4. / 3.), interpolation='nearest'):
         self.ratio = ratio
@@ -251,14 +215,6 @@ class RandomResize(object):
 
 
 class Resize(object):
-    """Resizes a list of (H x W x C) numpy.ndarray to the final size
-    The larger the original image is, the more times it takes to
-    interpolate
-    Args:
-    interpolation (str): Can be one of 'nearest', 'bilinear'
-    defaults to nearest
-    size (tuple): (widht, height)
-    """
 
     def __init__(self, size, interpolation='nearest'):
         self.size = size
@@ -271,11 +227,6 @@ class Resize(object):
 
 
 class RandomCrop(object):
-    """Extract random crop at the same location for a list of images
-    Args:
-    size (sequence or int): Desired output size for the
-    crop in format (h, w)
-    """
 
     def __init__(self, size):
         if isinstance(size, numbers.Number):
@@ -284,13 +235,6 @@ class RandomCrop(object):
         self.size = size
 
     def __call__(self, clip):
-        """
-        Args:
-        img (PIL.Image or numpy.ndarray): List of images to be cropped
-        in format (h, w, c) in numpy.ndarray
-        Returns:
-        PIL.Image or numpy.ndarray: Cropped list of images
-        """
         h, w = self.size
         if isinstance(clip[0], np.ndarray):
             im_h, im_w, im_c = clip[0].shape
@@ -315,11 +259,6 @@ class RandomCrop(object):
 
 
 class ThreeCrop(object):
-    """Extract random crop at the same location for a list of images
-    Args:
-    size (sequence or int): Desired output size for the
-    crop in format (h, w)
-    """
 
     def __init__(self, size):
         if isinstance(size, numbers.Number):
@@ -328,13 +267,6 @@ class ThreeCrop(object):
         self.size = size
 
     def __call__(self, clip):
-        """
-        Args:
-        img (PIL.Image or numpy.ndarray): List of images to be cropped
-        in format (h, w, c) in numpy.ndarray
-        Returns:
-        PIL.Image or numpy.ndarray: Cropped list of images
-        """
         h, w = self.size
         if isinstance(clip[0], np.ndarray):
             im_h, im_w, im_c = clip[0].shape
@@ -362,13 +294,6 @@ class ThreeCrop(object):
 
 
 class RandomRotation(object):
-    """Rotate entire clip randomly by a random angle within
-    given bounds
-    Args:
-    degrees (sequence or int): Range of degrees to select from
-    If degrees is a number instead of sequence like (min, max),
-    the range of degrees, will be (-degrees, +degrees).
-    """
 
     def __init__(self, degrees):
         if isinstance(degrees, numbers.Number):
@@ -384,13 +309,6 @@ class RandomRotation(object):
         self.degrees = degrees
 
     def __call__(self, clip):
-        """
-        Args:
-        img (PIL.Image or numpy.ndarray): List of images to be cropped
-        in format (h, w, c) in numpy.ndarray
-        Returns:
-        PIL.Image or numpy.ndarray: Cropped list of images
-        """
         import skimage
         angle = random.uniform(self.degrees[0], self.degrees[1])
         if isinstance(clip[0], np.ndarray):
@@ -405,11 +323,6 @@ class RandomRotation(object):
 
 
 class CenterCrop(object):
-    """Extract center crop at the same location for a list of images
-    Args:
-    size (sequence or int): Desired output size for the
-    crop in format (h, w)
-    """
 
     def __init__(self, size):
         if isinstance(size, numbers.Number):
@@ -418,13 +331,6 @@ class CenterCrop(object):
         self.size = size
 
     def __call__(self, clip):
-        """
-        Args:
-        img (PIL.Image or numpy.ndarray): List of images to be cropped
-        in format (h, w, c) in numpy.ndarray
-        Returns:
-        PIL.Image or numpy.ndarray: Cropped list of images
-        """
         h, w = self.size
         if isinstance(clip[0], np.ndarray):
             im_h, im_w, im_c = clip[0].shape
@@ -449,17 +355,6 @@ class CenterCrop(object):
 
 
 class ColorJitter(object):
-    """Randomly change the brightness, contrast and saturation and hue of the clip
-    Args:
-    brightness (float): How much to jitter brightness. brightness_factor
-    is chosen uniformly from [max(0, 1 - brightness), 1 + brightness].
-    contrast (float): How much to jitter contrast. contrast_factor
-    is chosen uniformly from [max(0, 1 - contrast), 1 + contrast].
-    saturation (float): How much to jitter saturation. saturation_factor
-    is chosen uniformly from [max(0, 1 - saturation), 1 + saturation].
-    hue(float): How much to jitter hue. hue_factor is chosen uniformly from
-    [-hue, hue]. Should be >=0 and <= 0.5.
-    """
 
     def __init__(self, brightness=0, contrast=0, saturation=0, hue=0):
         self.brightness = brightness
@@ -493,12 +388,6 @@ class ColorJitter(object):
         return brightness_factor, contrast_factor, saturation_factor, hue_factor
 
     def __call__(self, clip):
-        """
-        Args:
-        clip (list): list of PIL.Image
-        Returns:
-        list PIL.Image : list of transformed PIL.Image
-        """
         if isinstance(clip[0], np.ndarray):
             raise TypeError(
                 'Color jitter not yet implemented for numpy arrays')
@@ -506,7 +395,6 @@ class ColorJitter(object):
             brightness, contrast, saturation, hue = self.get_params(
                 self.brightness, self.contrast, self.saturation, self.hue)
 
-            # Create img transform function sequence
             img_transforms = []
             if brightness is not None:
                 img_transforms.append(lambda img: torchvision.transforms.functional.adjust_brightness(img, brightness))
@@ -518,7 +406,6 @@ class ColorJitter(object):
                 img_transforms.append(lambda img: torchvision.transforms.functional.adjust_contrast(img, contrast))
             random.shuffle(img_transforms)
 
-            # Apply to all images
             jittered_clip = []
             for img in clip:
                 for func in img_transforms:
@@ -532,28 +419,12 @@ class ColorJitter(object):
 
 
 class Normalize(object):
-    """Normalize a clip with mean and standard deviation.
-    Given mean: ``(M1,...,Mn)`` and std: ``(S1,..,Sn)`` for ``n`` channels, this transform
-    will normalize each channel of the input ``torch.*Tensor`` i.e.
-    ``input[channel] = (input[channel] - mean[channel]) / std[channel]``
-    .. note::
-        This transform acts out of place, i.e., it does not mutates the input tensor.
-    Args:
-        mean (sequence): Sequence of means for each channel.
-        std (sequence): Sequence of standard deviations for each channel.
-    """
 
     def __init__(self, mean, std):
         self.mean = mean
         self.std = std
 
     def __call__(self, clip):
-        """
-        Args:
-            clip (Tensor): Tensor clip of size (T, C, H, W) to be normalized.
-        Returns:
-            Tensor: Normalized Tensor clip.
-        """
         return normalize(clip, self.mean, self.std)
 
     def __repr__(self):
@@ -607,7 +478,6 @@ class GroupNormalize(object):
         rep_mean = self.mean * (tensor.size()[0]//len(self.mean))
         rep_std = self.std * (tensor.size()[0]//len(self.std))
         
-        # TODO: make efficient
         for t, m, s in zip(tensor, rep_mean, rep_std):
             t.sub_(m).div_(s)
 

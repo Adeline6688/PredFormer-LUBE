@@ -18,28 +18,19 @@ def worker_init(worker_id, worker_seeding='all'):
         np.random.seed(seed % (2 ** 32 - 1))
     else:
         assert worker_seeding in ('all', 'part')
-        # random / torch seed already called in dataloader iter class w/ worker_info.seed
-        # to reproduce some old results (same seed + hparam combo), partial seeding
-        # is required (skip numpy re-seed)
         if worker_seeding == 'all':
             np.random.seed(worker_info.seed % (2 ** 32 - 1))
 
 
 def fast_collate_for_prediction(batch):
-    """ A fast collation function optimized for float32 images (np array or torch)
-        and float32 targets (video prediction labels) in video prediction tasks"""
     assert isinstance(batch[0], tuple)
     batch_size = len(batch)
     if isinstance(batch[0][0], tuple):
-        # This branch 'deinterleaves' and flattens tuples of input tensors into
-        # one tensor ordered by position such that all tuple of position n will end up
-        # in a torch.split(tensor, batch_size) in nth position
         inner_tuple_size = len(batch[0][0])
         flattened_batch_size = batch_size * inner_tuple_size
         targets = torch.zeros(flattened_batch_size, dtype=torch.float32)
         tensor = torch.zeros((flattened_batch_size, *batch[0][0][0].shape), dtype=torch.float32)
         for i in range(batch_size):
-            # all input tensor tuples must be same length
             assert len(batch[i][0]) == inner_tuple_size
             for j in range(inner_tuple_size):
                 targets[i + j * batch_size] = batch[i][1]
@@ -168,8 +159,6 @@ def create_loader(dataset,
             else:
                 sampler = torch.utils.data.distributed.DistributedSampler(dataset)
         else:
-            # This will add extra duplicate entries to result in equal num
-            # of samples per-process, will slightly alter validation results
             sampler = OrderedDistributedSampler(dataset)
     else:
         assert num_aug_repeats==0, "RepeatAugment is not supported in non-distributed or IterableDataset"
@@ -192,7 +181,7 @@ def create_loader(dataset,
     try:
         loader = loader_class(dataset, **loader_args)
     except TypeError:
-        loader_args.pop('persistent_workers')  # only in Pytorch 1.7+
+        loader_args.pop('persistent_workers')
         loader = loader_class(dataset, **loader_args)
 
     if use_prefetcher:
@@ -226,7 +215,6 @@ def reshape_patch(img_tensor, patch_size):
 
 
 def reshape_patch_back(patch_tensor, patch_size):
-    # B L H W C
     assert 5 == patch_tensor.ndim
     batch_size = np.shape(patch_tensor)[0]
     seq_length = np.shape(patch_tensor)[1]
@@ -247,7 +235,6 @@ def reshape_patch_back(patch_tensor, patch_size):
 
 
 def reshape_patch_back_tensor(patch_tensor, patch_size):
-    # B L H W C
     assert 5 == patch_tensor.ndim
     patch_narray = patch_tensor.detach().cpu().numpy()
     batch_size = np.shape(patch_narray)[0]

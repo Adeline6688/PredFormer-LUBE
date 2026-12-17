@@ -13,7 +13,6 @@ from openstl.datasets.utils import create_loader
 
 
 def load_cifar(root, data_name='mnist_cifar'):
-    # Load CIFAR-10 dataset as the background.
     data = None
     if 'cifar' in data_name:
         path = os.path.join(root, 'cifar10')
@@ -25,7 +24,6 @@ def load_cifar(root, data_name='mnist_cifar'):
 
 
 def load_mnist(root, data_name='mnist'):
-    # Load MNIST dataset for generating training data.
     file_map = {
         'mnist': 'moving_mnist/train-images-idx3-ubyte.gz',
         'fmnist': 'moving_fmnist/train-images-idx3-ubyte.gz',
@@ -39,7 +37,6 @@ def load_mnist(root, data_name='mnist'):
 
 
 def load_fixed_set(root, data_name='mnist'):
-    # Load the fixed dataset
     file_map = {
         'mnist': 'moving_mnist/mnist_test_seq.npy',
         'fmnist': 'moving_fmnist/fmnist_test_seq.npy',
@@ -53,18 +50,6 @@ def load_fixed_set(root, data_name='mnist'):
 
 
 class MovingMNIST(Dataset):
-    """Moving MNIST Dataset <http://arxiv.org/abs/1502.04681>`_
-
-    Args:
-        data_root (str): Path to the dataset.
-        is_train (bool): Whether to use the train or test set.
-        data_name (str): Name of the MNIST modality.
-        n_frames_input, n_frames_output (int): The number of input and prediction
-            video frames.
-        image_size (int): Input resolution of the data.
-        num_objects (list): The number of moving objects in videos.
-        use_augment (bool): Whether to use augmentations (defaults to False).
-    """
 
     def __init__(self, root, is_train=True, data_name='mnist',
                  n_frames_input=10, n_frames_output=10, image_size=64,
@@ -92,7 +77,6 @@ class MovingMNIST(Dataset):
         self.transform = transform
         self.use_augment = use_augment
         self.background = 'cifar' in data_name
-        # For generating data
         self.image_size_ = image_size
         self.digit_size_ = 28
         self.step_length_ = 0.1
@@ -101,7 +85,6 @@ class MovingMNIST(Dataset):
         self.std = 1
 
     def get_random_trajectory(self, seq_length):
-        ''' Generate a random sequence of a MNIST digit '''
         canvas_size = self.image_size_ - self.digit_size_
         x = random.random()
         y = random.random()
@@ -115,59 +98,47 @@ class MovingMNIST(Dataset):
         bounce_x = 1
         bounce_y = 1
         for i, v_x, v_y in zip(range(seq_length), v_xs, v_ys):
-            # Take a step along velocity.
             y += bounce_y * v_y * self.step_length_
             x += bounce_x * v_x * self.step_length_
 
-            # Bounce off edges.
             if x <= 0:
                 x = 0
-                # v_x = -v_x
                 bounce_x = -bounce_x
             if x >= 1.0:
                 x = 1.0
-                # v_x = -v_x
                 bounce_x = -bounce_x
             if y <= 0:
                 y = 0
-                # v_y = -v_y
                 bounce_y = -bounce_y
             if y >= 1.0:
                 y = 1.0
-                # v_y = -v_y
                 bounce_y = -bounce_y
             start_y[i] = y
             start_x[i] = x
 
-        # Scale to the size of the canvas.
         start_y = (canvas_size * start_y).astype(np.int32)
         start_x = (canvas_size * start_x).astype(np.int32)
         return start_y, start_x
 
     def generate_moving_mnist(self, num_digits=2, background=False):
-        '''
-        Get random trajectories for the digits and generate a video.
-        '''
-        if not background:  # `black`
+        if not background:
             data = np.zeros((self.n_frames_total, self.image_size_,
                             self.image_size_), dtype=np.float32)
-        else:  # cifar-10 as the background
+        else:
             ind = random.randint(0, self.cifar.shape[0] - 1)
             back = cv2.resize(self.cifar[ind], (self.image_size_, self.image_size_), interpolation=cv2.INTER_CUBIC)
             data = np.repeat(back[np.newaxis, ...], self.n_frames_total, axis=0).astype(np.uint8)
         for n in range(num_digits):
-            # Trajectory
             start_y, start_x = self.get_random_trajectory(self.n_frames_total)
             ind = random.randint(0, self.mnist.shape[0] - 1)
             digit_image = self.mnist[ind].copy()
-            if background:  # binary {0, 255}
+            if background:
                 digit_image[digit_image > 1] = 255
             for i in range(self.n_frames_total):
                 top = start_y[i]
                 left = start_x[i]
                 bottom = top + self.digit_size_
                 right = left + self.digit_size_
-                # Draw digit
                 if not background:
                     data[i, top:bottom, left:right] = np.maximum(
                         data[i, top:bottom, left:right], digit_image)
@@ -180,29 +151,24 @@ class MovingMNIST(Dataset):
         return data
 
     def _augment_seq(self, imgs, crop_scale=0.94):
-        """Augmentations for video"""
-        _, _, h, w = imgs.shape  # original shape, e.g., [10, 1, 64, 64]
+        _, _, h, w = imgs.shape
         imgs = F.interpolate(imgs, scale_factor=1 / crop_scale, mode='bilinear')
         _, _, ih, iw = imgs.shape
-        # Random Crop
         x = np.random.randint(0, ih - h + 1)
         y = np.random.randint(0, iw - w + 1)
         imgs = imgs[:, :, x:x+h, y:y+w]
-        # Random Flip
         if random.randint(-2, 1):
-            imgs = torch.flip(imgs, dims=(2,3))  # rotation 180
+            imgs = torch.flip(imgs, dims=(2,3))
         elif random.randint(-2, 1):
-            imgs = torch.flip(imgs, dims=(2, ))  # vertical flip
+            imgs = torch.flip(imgs, dims=(2, ))
         elif random.randint(-2, 1):
-            imgs = torch.flip(imgs, dims=(3, ))  # horizontal flip
+            imgs = torch.flip(imgs, dims=(3, ))
         return imgs
 
     def __getitem__(self, idx):
         length = self.n_frames_input + self.n_frames_output
         if self.is_train or self.num_objects[0] != 2:
-            # Sample number of objects
             num_digits = random.choice(self.num_objects)
-            # Generate data on the fly
             images = self.generate_moving_mnist(num_digits, self.background)
         else:
             images = self.dataset[:, idx, ...]

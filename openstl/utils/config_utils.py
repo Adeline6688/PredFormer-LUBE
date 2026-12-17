@@ -6,11 +6,6 @@ import sys
 import ast
 from importlib import import_module
 
-'''
-Thanks the code from https://github.com/open-mmlab/mmcv/blob/master/mmcv/utils/config.py wrote by Open-MMLab.
-The `Config` class here uses some parts of this reference.
-'''
-
 def check_file_exist(filename, msg_tmpl='file "{}" does not exist'):
     if not osp.isfile(filename):
         raise FileNotFoundError(msg_tmpl.format(filename))
@@ -74,7 +69,6 @@ class Config:
                 dir=temp_config_dir, suffix=fileExtname)
             temp_config_name = osp.basename(temp_config_file.name)
 
-            # Substitute predefined variables
             if use_predefined_variables:
                 Config._substitute_predefined_vars(filename,
                                                    temp_config_file.name)
@@ -92,9 +86,7 @@ class Config:
                     for name, value in mod.__dict__.items()
                     if not name.startswith('__')
                 }
-                # delete imported module
                 del sys.modules[temp_module_name]
-            # close temp file
             temp_config_file.close()
         return cfg_dict
 

@@ -21,15 +21,6 @@ import time
 
 
 def set_seed(seed, deterministic=False):
-    """Set random seed.
-
-    Args:
-        seed (int): Seed to be used.
-        deterministic (bool): Whether to set the deterministic option for
-            CUDNN backend, i.e., set `torch.backends.cudnn.deterministic`
-            to True and `torch.backends.cudnn.benchmark` to False.
-            Default: False.
-    """
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -41,8 +32,6 @@ def set_seed(seed, deterministic=False):
 
 
 def setup_multi_processes(cfg):
-    """Setup multi-processing environment variables."""
-    # set multi-process start method as `fork` to speed up the training
     if platform.system() != 'Windows':
         mp_start_method = cfg.get('mp_start_method', 'fork')
         current_method = mp.get_start_method(allow_none=True)
@@ -54,12 +43,9 @@ def setup_multi_processes(cfg):
                 f'this behavior by changing `mp_start_method` in your config.')
         mp.set_start_method(mp_start_method, force=True)
 
-    # disable opencv multithreading to avoid system being overloaded
     opencv_num_threads = cfg.get('opencv_num_threads', 0)
     cv2.setNumThreads(opencv_num_threads)
 
-    # setup OMP threads
-    # This code is referred from https://github.com/pytorch/pytorch/blob/master/torch/distributed/run.py  # noqa
     if 'OMP_NUM_THREADS' not in os.environ and cfg['num_workers'] > 1:
         omp_num_threads = 1
         warnings.warn(
@@ -69,7 +55,6 @@ def setup_multi_processes(cfg):
             f'performance in your application as needed.')
         os.environ['OMP_NUM_THREADS'] = str(omp_num_threads)
 
-    # setup MKL threads
     if 'MKL_NUM_THREADS' not in os.environ and cfg['num_workers'] > 1:
         mkl_num_threads = 1
         warnings.warn(
@@ -81,7 +66,6 @@ def setup_multi_processes(cfg):
 
 
 def collect_env():
-    """Collect the information of the running environments."""
     env_info = {}
     env_info['sys.platform'] = sys.platform
     env_info['Python'] = sys.version.replace('\n', '')
@@ -142,7 +126,7 @@ def output_namespace(namespace):
 
 def check_dir(path):
     if not os.path.exists(path):
-        time.sleep(10)  # 确保文件系统有时间处理请求
+        time.sleep(10)
         os.makedirs(path)
         return False
     return True
@@ -163,7 +147,6 @@ def measure_throughput(model, input_dummy):
 
     def get_batch_size(H, W):
         max_side = max(H, W)
-        # if max_side >= 128:
         if max_side >= 64:
             bs = 4
             repetitions = 1000
@@ -204,7 +187,6 @@ def measure_throughput(model, input_dummy):
 
 
 def load_config(filename: str = None):
-    """load and print config"""
     import importlib.util
     import traceback
 
@@ -223,7 +205,6 @@ def load_config(filename: str = None):
 
 
 def update_config(args, config, exclude_keys=list()):
-    """update the args dict with a new config"""
     assert isinstance(args, dict) and isinstance(config, dict)
     for k in config.keys():
         if args.get(k, False):
@@ -237,19 +218,10 @@ def update_config(args, config, exclude_keys=list()):
 
 
 def weights_to_cpu(state_dict: OrderedDict) -> OrderedDict:
-    """Copy a model state_dict to cpu.
-
-    Args:
-        state_dict (OrderedDict): Model weights on GPU.
-
-    Returns:
-        OrderedDict: Model weights on GPU.
-    """
     state_dict_cpu = OrderedDict()
     for key, val in state_dict.items():
         state_dict_cpu[key] = val.cpu()
-    # Keep metadata in state_dict
-    state_dict_cpu._metadata = getattr(  # type: ignore
+    state_dict_cpu._metadata = getattr(
         state_dict, '_metadata', OrderedDict())
     return state_dict_cpu
 
@@ -266,23 +238,9 @@ def init_dist(launcher: str, backend: str = 'nccl', **kwargs) -> None:
 
 
 def init_random_seed(seed=None, device='cuda'):
-    """Initialize random seed.
-
-    If the seed is not set, the seed will be automatically randomized,
-    and then broadcast to all processes to prevent some potential bugs.
-    Args:
-        seed (int, Optional): The seed. Default to None.
-        device (str): The device where the seed will be put on.
-            Default to 'cuda'.
-    Returns:
-        int: Seed to be used.
-    """
     if seed is not None:
         return seed
 
-    # Make sure all ranks share the same random seed to prevent
-    # some potential bugs. Please refer to
-    # https://github.com/open-mmlab/mmdetection/issues/6339
     rank, world_size = get_dist_info()
     seed = np.random.randint(2**31)
     if world_size == 1:
@@ -297,7 +255,6 @@ def init_random_seed(seed=None, device='cuda'):
 
 
 def _init_dist_pytorch(backend: str, **kwargs) -> None:
-    # TODO: use local_rank instead of rank % num_gpus
     rank = int(os.environ['RANK'])
     num_gpus = torch.cuda.device_count()
     torch.cuda.set_device(rank % num_gpus)
@@ -308,7 +265,6 @@ def _init_dist_mpi(backend: str, **kwargs) -> None:
     local_rank = int(os.environ['OMPI_COMM_WORLD_LOCAL_RANK'])
     torch.cuda.set_device(local_rank)
     if 'MASTER_PORT' not in os.environ:
-        # 29500 is torch.distributed default port
         os.environ['MASTER_PORT'] = '29500'
     if 'MASTER_ADDR' not in os.environ:
         raise KeyError('The environment variable MASTER_ADDR is not set')

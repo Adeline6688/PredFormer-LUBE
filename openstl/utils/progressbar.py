@@ -1,4 +1,3 @@
-# Copyright (c) OpenMMLab. All rights reserved.
 
 import sys
 from time import time
@@ -8,7 +7,6 @@ from shutil import get_terminal_size
 
 
 class ProgressBar:
-    """A progress bar which can print the progress."""
 
     def __init__(self, task_num=0, bar_width=50, start=True, file=sys.stdout):
         self.task_num = task_num
@@ -62,19 +60,6 @@ class ProgressBar:
 
 
 def track_progress(func, tasks, bar_width=50, file=sys.stdout, **kwargs):
-    """Track the progress of tasks execution with a progress bar.
-
-    Tasks are done with a simple for-loop.
-
-    Args:
-        func (callable): The function to be applied to each task.
-        tasks (list or tuple[Iterable, int]): A list of tasks or
-            (tasks, total num).
-        bar_width (int): Width of progress bar.
-
-    Returns:
-        list: The task results.
-    """
     if isinstance(tasks, tuple):
         assert len(tasks) == 2
         assert isinstance(tasks[0], Iterable)
@@ -116,31 +101,6 @@ def track_parallel_progress(func,
                             skip_first=False,
                             keep_order=True,
                             file=sys.stdout):
-    """Track the progress of parallel task execution with a progress bar.
-
-    The built-in :mod:`multiprocessing` module is used for process pools and
-    tasks are done with :func:`Pool.map` or :func:`Pool.imap_unordered`.
-
-    Args:
-        func (callable): The function to be applied to each task.
-        tasks (list or tuple[Iterable, int]): A list of tasks or
-            (tasks, total num).
-        nproc (int): Process (worker) number.
-        initializer (None or callable): Refer to :class:`multiprocessing.Pool`
-            for details.
-        initargs (None or tuple): Refer to :class:`multiprocessing.Pool` for
-            details.
-        chunksize (int): Refer to :class:`multiprocessing.Pool` for details.
-        bar_width (int): Width of progress bar.
-        skip_first (bool): Whether to skip the first sample for each worker
-            when estimating fps, since the initialization step may takes
-            longer.
-        keep_order (bool): If True, :func:`Pool.imap` is used, otherwise
-            :func:`Pool.imap_unordered` is used.
-
-    Returns:
-        list: The task results.
-    """
     if isinstance(tasks, tuple):
         assert len(tasks) == 2
         assert isinstance(tasks[0], Iterable)
@@ -177,19 +137,6 @@ def track_parallel_progress(func,
 
 
 def track_iter_progress(tasks, bar_width=50, file=sys.stdout):
-    """Track the progress of tasks iteration or enumeration with a progress
-    bar.
-
-    Tasks are yielded with a simple for-loop.
-
-    Args:
-        tasks (list or tuple[Iterable, int]): A list of tasks or
-            (tasks, total num).
-        bar_width (int): Width of progress bar.
-
-    Yields:
-        list: The task results.
-    """
     if isinstance(tasks, tuple):
         assert len(tasks) == 2
         assert isinstance(tasks[0], Iterable)
@@ -216,29 +163,6 @@ class TimerError(Exception):
 
 
 class Timer:
-    """A flexible Timer class.
-
-    Examples:
-        >>> import time
-        >>> import mmcv
-        >>> with mmcv.Timer():
-        >>>     # simulate a code block that will run for 1s
-        >>>     time.sleep(1)
-        1.000
-        >>> with mmcv.Timer(print_tmpl='it takes {:.1f} seconds'):
-        >>>     # simulate a code block that will run for 1s
-        >>>     time.sleep(1)
-        it takes 1.0 seconds
-        >>> timer = mmcv.Timer()
-        >>> time.sleep(0.5)
-        >>> print(timer.since_start())
-        0.500
-        >>> time.sleep(0.5)
-        >>> print(timer.since_last_check())
-        0.500
-        >>> print(timer.since_start())
-        1.000
-    """
 
     def __init__(self, start=True, print_tmpl=None):
         self._is_running = False
@@ -248,7 +172,6 @@ class Timer:
 
     @property
     def is_running(self):
-        """bool: indicate whether the timer is running"""
         return self._is_running
 
     def __enter__(self):
@@ -260,32 +183,18 @@ class Timer:
         self._is_running = False
 
     def start(self):
-        """Start the timer."""
         if not self._is_running:
             self._t_start = time()
             self._is_running = True
         self._t_last = time()
 
     def since_start(self):
-        """Total time since the timer is started.
-
-        Returns:
-            float: Time in seconds.
-        """
         if not self._is_running:
             raise TimerError('timer is not running')
         self._t_last = time()
         return self._t_last - self._t_start
 
     def since_last_check(self):
-        """Time since the last checking.
-
-        Either :func:`since_start` or :func:`since_last_check` is a checking
-        operation.
-
-        Returns:
-            float: Time in seconds.
-        """
         if not self._is_running:
             raise TimerError('timer is not running')
         dur = time() - self._t_last
@@ -293,30 +202,10 @@ class Timer:
         return dur
 
 
-_g_timers = {}  # global timers
+_g_timers = {}
 
 
 def check_time(timer_id):
-    """Add check points in a single line.
-
-    This method is suitable for running a task on a list of items. A timer will
-    be registered when the method is called for the first time.
-
-    Examples:
-        >>> import time
-        >>> import mmcv
-        >>> for i in range(1, 6):
-        >>>     # simulate a code block
-        >>>     time.sleep(i)
-        >>>     mmcv.check_time('task1')
-        2.000
-        3.000
-        4.000
-        5.000
-
-    Args:
-        str: Timer identifier.
-    """
     if timer_id not in _g_timers:
         _g_timers[timer_id] = Timer()
         return 0

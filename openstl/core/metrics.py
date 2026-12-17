@@ -39,65 +39,28 @@ def RMSE(pred, true, spatial_norm=False):
 
 
 def PSNR(pred, true, min_max_norm=True):
-    """Peak Signal-to-Noise Ratio.
-
-    Ref: https://en.wikipedia.org/wiki/Peak_signal-to-noise_ratio
-    """
     mse = np.mean((pred.astype(np.float32) - true.astype(np.float32))**2)
     if mse == 0:
         return float('inf')
     else:
-        if min_max_norm:  # [0, 1] normalized by min and max
-            return 20. * np.log10(1. / np.sqrt(mse))  # i.e., -10. * np.log10(mse)
+        if min_max_norm:
+            return 20. * np.log10(1. / np.sqrt(mse))
         else:
-            return 20. * np.log10(255. / np.sqrt(mse))  # [-1, 1] normalized by mean and std
+            return 20. * np.log10(255. / np.sqrt(mse))
 
-# cite the `PSNR` code from E3d-LSTM, Thanks!
-# https://github.com/google/e3d_lstm/blob/master/src/trainer.py line 39-40
-# def PSNR(pred, true):
-#     mse = np.mean((np.uint8(pred * 255)-np.uint8(true * 255))**2)
-#     return 20 * np.log10(255) - 10 * np.log10(mse)
 
 def SNR(pred, true):
-    """Signal-to-Noise Ratio.
-
-    Ref: https://en.wikipedia.org/wiki/Signal-to-noise_ratio
-    """
     signal = ((true)**2).mean()
     noise = ((true - pred)**2).mean()
     return 10. * np.log10(signal / noise)
 
-# def SSIM(pred, true, **kwargs):
 
-# def SSIM(pred, true, **kwargs):
-#     C1 = (0.01 * 255)**2
-#     C2 = (0.03 * 255)**2
 
-#     img1 = pred.astype(np.float64)
-#     img2 = true.astype(np.float64)
-#     kernel = cv2.getGaussianKernel(11, 1.5)
-#     window = np.outer(kernel, kernel.transpose())
 
-#     mu1 = cv2.filter2D(img1, -1, window)[5:-5, 5:-5]  # valid
-#     mu2 = cv2.filter2D(img2, -1, window)[5:-5, 5:-5]
-#     mu1_sq = mu1**2
-#     mu2_sq = mu2**2
-#     mu1_mu2 = mu1 * mu2
-#     sigma1_sq = cv2.filter2D(img1**2, -1, window)[5:-5, 5:-5] - mu1_sq
-#     sigma2_sq = cv2.filter2D(img2**2, -1, window)[5:-5, 5:-5] - mu2_sq
-#     sigma12 = cv2.filter2D(img1 * img2, -1, window)[5:-5, 5:-5] - mu1_mu2
 
-#     ssim_map = ((2 * mu1_mu2 + C1) * (2 * sigma12 + C2)) / ((mu1_sq + mu2_sq + C1) *
-#                                                             (sigma1_sq + sigma2_sq + C2))
-#     return ssim_map.mean()
 
 
 class LPIPS(torch.nn.Module):
-    """Learned Perceptual Image Patch Similarity, LPIPS.
-
-    Modified from
-    https://github.com/richzhang/PerceptualSimilarity/blob/master/lpips_2imgs.py
-    """
 
     def __init__(self, net='alex', use_gpu=True):
         super().__init__()
@@ -108,8 +71,7 @@ class LPIPS(torch.nn.Module):
             self.loss_fn.cuda()
 
     def forward(self, img1, img2):
-        # Load images, which are min-max norm to [0, 1]
-        img1 = lpips.im2tensor(img1 * 255)  # RGB image from [-1,1]
+        img1 = lpips.im2tensor(img1 * 255)
         img2 = lpips.im2tensor(img2 * 255)
         if self.use_gpu:
             img1, img2 = img1.cuda(), img2.cuda()
@@ -119,30 +81,10 @@ class LPIPS(torch.nn.Module):
 def metric(pred, true, mean=None, std=None, metrics=['mae', 'mse'],
            clip_range=[0, 1], channel_names=None,
            spatial_norm=False, return_log=True):
-    """The evaluation function to output metrics.
-
-    Args:
-        pred (tensor): The prediction values of output prediction.
-        true (tensor): The prediction values of output prediction.
-        mean (tensor): The mean of the preprocessed video data.
-        std (tensor): The std of the preprocessed video data.
-        metric (str | list[str]): Metrics to be evaluated.
-        clip_range (list): Range of prediction to prevent overflow.
-        channel_names (list | None): The name of different channels.
-        spatial_norm (bool): Weather to normalize the metric by HxW.
-        return_log (bool): Whether to return the log string.
-
-    Returns:
-        dict: evaluation results
-    """
     if mean is not None and std is not None:
         pred = pred * std + mean
         true = true * std + mean
 
-        # print("=== After inverse transform ===")
-        # print("pred: min = {:.2f}, max = {:.2f}, mean = {:.2f}".format(pred.min(), pred.max(), pred.mean()))
-        # print("true: min = {:.2f}, max = {:.2f}, mean = {:.2f}".format(true.min(), true.max(), true.mean()))
-        # print("used mean = {:.4f}, std = {:.4f}".format(mean, std))
     eval_res = {}
     eval_log = ""
     allowed_metrics = ['mae', 'mse', 'rmse', 'ssim', 'psnr', 'snr', 'lpips']
@@ -189,8 +131,6 @@ def metric(pred, true, mean=None, std=None, metrics=['mae', 'mse'],
                 rmse_sum += eval_res[f'rmse_{str(c_name)}']
             eval_res['rmse'] = rmse_sum / c_group
 
-    #pred = np.maximum(pred, clip_range[0])
-    #pred = np.minimum(pred, clip_range[1])
     if 'ssim' in metrics:
         ssim = 0
         for b in range(pred.shape[0]):

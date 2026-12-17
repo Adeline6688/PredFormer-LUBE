@@ -3,7 +3,6 @@ from typing import Union
 
 
 class Hook:
-    """Base Training Hook"""
 
     stages = ('before_run', 'before_train_epoch', 'before_train_iter',
               'after_train_iter', 'after_train_epoch', 'before_val_epoch',
@@ -70,8 +69,6 @@ class Hook:
             if is_method_overridden(stage, Hook, self):
                 trigger_stages.add(stage)
 
-        # some methods will be triggered in multi stages
-        # use this dict to map method to stages.
         method_stages_map = {
             'before_epoch': ['before_train_epoch', 'before_val_epoch'],
             'after_epoch': ['after_train_epoch', 'after_val_epoch'],
@@ -87,13 +84,6 @@ class Hook:
 
 
 def is_method_overridden(method, base_class, derived_class):
-    """Check if a method of base class is overridden in derived class.
-
-    Args:
-        method (str): the method name to check.
-        base_class (type): the class of the base class.
-        derived_class (type | Any): the class or instance of the derived class.
-    """
     assert isinstance(base_class, type), \
         "base_class doesn't accept instance, Please pass class instead."
 
@@ -106,30 +96,6 @@ def is_method_overridden(method, base_class, derived_class):
 
 
 class Priority(Enum):
-    """Hook priority levels.
-
-    +--------------+------------+
-    | Level        | Value      |
-    +==============+============+
-    | HIGHEST      | 0          |
-    +--------------+------------+
-    | VERY_HIGH    | 10         |
-    +--------------+------------+
-    | HIGH         | 30         |
-    +--------------+------------+
-    | ABOVE_NORMAL | 40         |
-    +--------------+------------+
-    | NORMAL       | 50         |
-    +--------------+------------+
-    | BELOW_NORMAL | 60         |
-    +--------------+------------+
-    | LOW          | 70         |
-    +--------------+------------+
-    | VERY_LOW     | 90         |
-    +--------------+------------+
-    | LOWEST       | 100        |
-    +--------------+------------+
-    """
 
     HIGHEST = 0
     VERY_HIGH = 10
@@ -143,14 +109,6 @@ class Priority(Enum):
 
 
 def get_priority(priority: Union[int, str, Priority]) -> int:
-    """Get priority value.
-
-    Args:
-        priority (int or str or :obj:`Priority`): Priority.
-
-    Returns:
-        int: The priority value.
-    """
     if isinstance(priority, int):
         if priority < 0 or priority > 100:
             raise ValueError('priority must be between 0 and 100')

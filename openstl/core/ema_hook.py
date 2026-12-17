@@ -3,33 +3,6 @@ from .hooks import Hook
 
 
 class EMAHook(Hook):
-    r"""Exponential Moving Average Hook.
-
-    Use Exponential Moving Average on all parameters of model in training
-    process. All parameters have a ema backup, which update by the formula
-    as below. EMAHook takes priority over EvalHook and CheckpointSaverHook!
-
-        .. math::
-            Xema\_{t+1} = \text{momentum} \times Xema\_{t} +
-                (1 - \text{momentum}) \times X_t
-
-    Args:
-        momentum (float): The momentum used for updating ema parameter.
-            Defaults to 0.9999.
-        warmup (string): Type of warmup used. It can be None(use no warmup),
-            'constant', 'linear' or 'exp'. Default to None.
-        warmup_iters (int): The number of iterations that warmup lasts, i.e.,
-            warmup by iteration. Default to 0.
-        warmup_ratio (float): Attr used at the beginning of warmup equals to
-            warmup_ratio * momentum.
-        evaluate_on_ema (bool): Evaluating EMA model. Defaults to true.
-        evaluate_on_nonema (bool): Evaluating non-EMA model. Defaults to false.
-        full_params_ema (bool): Whether to register EMA parameters by
-            `named_parameters()` or `state_dict()`, which influences performances
-            of models with BN variants. defaults to False.
-        update_interval (int): Update ema parameter every interval iteration.
-            Defaults to 1.
-    """
 
     def __init__(self,
                  momentum=0.9999,
@@ -78,10 +51,6 @@ class EMAHook(Hook):
         return warmup_m
 
     def before_run(self, runner):
-        """To resume model with it's ema parameters more friendly.
-
-        Register ema parameter as ``named_buffer`` to model
-        """
         model = runner.method.model
         if runner._dist:
             model = model.module
@@ -91,14 +60,12 @@ class EMAHook(Hook):
         else:
             self.model_parameters = dict(model.named_parameters(recurse=True))
         for name, value in self.model_parameters.items():
-            # "." is not allowed in module's buffer name
             buffer_name = f"ema_{name.replace('.', '_')}"
             self.param_ema_buffer[name] = buffer_name
             model.register_buffer(buffer_name, value.data.clone())
         self.model_buffers = dict(model.named_buffers(recurse=True))
 
     def after_train_iter(self, runner):
-        """Update ema parameter every self.interval iterations."""
         if self.every_n_iters(runner, self.update_interval):
             curr_iter = runner._iter
             if self.warmup is None or curr_iter > self.warmup_iters:
@@ -112,36 +79,22 @@ class EMAHook(Hook):
                     parameter.data, alpha=1. - self.regular_momentum)
 
     def after_train_epoch(self, runner):
-        """We load parameter values from ema backup to model before the
-        EvalHook."""
         self._swap_ema_parameters()
 
     def before_train_epoch(self, runner):
-        """We recover model's parameter from ema backup after last epoch's
-        EvalHook."""
         self._swap_ema_parameters()
 
     def before_val_epoch(self, runner):
-        """We load parameter values from ema model to source model before
-        validation.
-
-        Args:
-            runner (Runner): The runner of the training process.
-        """
         if self.evaluate_on_ema:
-            # Swap when evaluate on ema
             print('switch to EMA params')
             self._swap_ema_parameters()
 
     def after_val_epoch(self, runner):
-        """We recover source model's parameter from ema model after validation."""
         if self.evaluate_on_ema:
-            # Swap when evaluate on ema
             print('switch back to ori params')
             self._swap_ema_parameters()
 
     def _swap_ema_parameters(self):
-        """Swap the parameter of model with parameter in ema_buffer."""
         for name, value in self.model_parameters.items():
             temp = value.data.clone()
             ema_buffer = self.model_buffers[self.param_ema_buffer[name]]
@@ -150,32 +103,6 @@ class EMAHook(Hook):
 
 
 class SwitchEMAHook(Hook):
-    r"""Exponential Moving Average Hook.
-    IP120 v01.10, v02.08
-
-    Use Exponential Moving Average on all parameters of model in training
-    process. All parameters have a ema backup, which update by the formula
-    as below. EMAHook takes priority over EvalHook and CheckpointSaverHook!
-
-        .. math::
-            Xema\_{t+1} = \text{momentum} \times Xema\_{t} +
-                (1 - \text{momentum}) \times X_t
-
-    Args:
-        momentum (float): The momentum used for updating ema parameter.
-            Defaults to 0.9999.
-        warmup (string): Type of warmup used. It can be None(use no warmup),
-            'constant', 'linear' or 'exp'. Default to None.
-        warmup_iters (int): The number of iterations that warmup lasts, i.e.,
-            warmup by iteration. Default to 0.
-        warmup_ratio (float): Attr used at the beginning of warmup equals to
-            warmup_ratio * momentum.
-        full_params_ema (bool): Whether to register EMA parameters by
-            `named_parameters()` or `state_dict()`, which influences performances
-            of models with BN variants. defaults to False.
-        update_interval (int): Update ema parameter every interval iteration.
-            Defaults to 1.
-    """
 
     def __init__(self,
                  momentum=0.9999,
@@ -224,10 +151,6 @@ class SwitchEMAHook(Hook):
         return warmup_m
 
     def before_run(self, runner):
-        """To resume model with it's ema parameters more friendly.
-
-        Register ema parameter as ``named_buffer`` to model
-        """
         model = runner.method.model
         if runner._dist:
             model = model.module
@@ -237,14 +160,12 @@ class SwitchEMAHook(Hook):
         else:
             self.model_parameters = dict(model.named_parameters(recurse=True))
         for name, value in self.model_parameters.items():
-            # "." is not allowed in module's buffer name
             buffer_name = f"ema_{name.replace('.', '_')}"
             self.param_ema_buffer[name] = buffer_name
             model.register_buffer(buffer_name, value.data.clone())
         self.model_buffers = dict(model.named_buffers(recurse=True))
 
     def after_train_iter(self, runner):
-        """Update ema parameter every self.interval iterations."""
         if self.every_n_iters(runner, self.update_interval):
             curr_iter = runner._iter
             if self.warmup is None or curr_iter > self.warmup_iters:
@@ -256,45 +177,32 @@ class SwitchEMAHook(Hook):
                 buffer_parameter = self.model_buffers[buffer_name]
                 buffer_parameter.mul_(self.regular_momentum).add_(
                     parameter.data, alpha=1. - self.regular_momentum)
-        # copy EMA to the model
         if self.switch_params and self.switch_by_iter:
             if self.switch_start < curr_iter < self.switch_end:
                 if not self.every_n_iters(runner, self.switch_interval):
                     self._switch_ema_parameters()
 
     def after_train_epoch(self, runner):
-        """We load parameter values from ema backup to model before the
-        EvalHook."""
         if self.switch_end < runner._epoch:
             return
         self._swap_ema_parameters()
 
     def before_train_epoch(self, runner):
-        """We recover model's parameter from ema backup after last epoch's
-        EvalHook."""
         if self.switch_end < runner._epoch:
             return
         self._swap_ema_parameters()
-        if self.switch_params and not self.switch_by_iter:  # copy EMA to the model
+        if self.switch_params and not self.switch_by_iter:
             if self.switch_start < runner._epoch:
                 if not self.every_n_epochs(runner, self.switch_interval):
                     self._switch_ema_parameters()
 
     def before_val_epoch(self, runner):
-        """We load parameter values from ema model to source model before
-        validation.
-
-        Args:
-            runner (Runner): The runner of the training process.
-        """
         self._swap_ema_parameters()
 
     def after_val_epoch(self, runner):
-        """We recover source model's parameter from ema model after validation."""
         self._swap_ema_parameters()
 
     def _swap_ema_parameters(self):
-        """Swap the parameter of model with parameter in ema_buffer."""
         for name, value in self.model_parameters.items():
             temp = value.data.clone()
             ema_buffer = self.model_buffers[self.param_ema_buffer[name]]
@@ -302,7 +210,6 @@ class SwitchEMAHook(Hook):
             ema_buffer.data.copy_(temp)
 
     def _switch_ema_parameters(self):
-        """Switch the parameter of model to parameters in ema_buffer."""
         for name, value in self.model_parameters.items():
             ema_buffer = self.model_buffers[self.param_ema_buffer[name]]
             value.data.copy_(ema_buffer.data)

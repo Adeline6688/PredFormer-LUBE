@@ -1,15 +1,9 @@
 import torch
 from torch import nn
-import torch.nn.functional as F
-from einops import rearrange, repeat
+from einops import rearrange
 from einops.layers.torch import Rearrange
-import numpy as np
-import os
-from openstl.utils import measure_throughput
-from fvcore.nn import FlopCountAnalysis, flop_count_table
 from timm.models.layers import DropPath, to_2tuple, trunc_normal_
-from openstl.modules import Attention, PreNorm, FeedForward
-import math
+from openstl.modules import Attention, PreNorm
 
 
 class SwiGLU(nn.Module):
@@ -28,7 +22,6 @@ class SwiGLU(nn.Module):
         hidden_features = hidden_features or in_features
         bias = to_2tuple(bias)
         drop_probs = to_2tuple(drop)
-
         self.fc1_g = nn.Linear(in_features, hidden_features, bias=bias[0])
         self.fc1_x = nn.Linear(in_features, hidden_features, bias=bias[0])
         self.act = act_layer()
@@ -36,10 +29,6 @@ class SwiGLU(nn.Module):
         self.norm = norm_layer(hidden_features) if norm_layer is not None else nn.Identity()
         self.fc2 = nn.Linear(hidden_features, out_features, bias=bias[1])
         self.drop2 = nn.Dropout(drop_probs[1])
-
-    def init_weights(self):
-        nn.init.ones_(self.fc1_g.bias)
-        nn.init.normal_(self.fc1_g.weight, std=1e-6)
 
     def forward(self, x):
         x_gate = self.fc1_g(x)
@@ -53,7 +42,7 @@ class SwiGLU(nn.Module):
 
 
 class GatedTransformer(nn.Module):
-    def __init__(self, dim, depth, heads, dim_head, mlp_dim, dropout=0., attn_dropout=0., drop_path=0.1):
+    def __init__(self, dim, depth, heads, dim_head, mlp_dim, dropout=0., attn_dropout=0., drop_path=0.):
         super().__init__()
         self.layers = nn.ModuleList([])
         self.norm = nn.LayerNorm(dim)
@@ -62,14 +51,14 @@ class GatedTransformer(nn.Module):
                 PreNorm(dim, Attention(dim, heads=heads, dim_head=dim_head, dropout=attn_dropout)),
                 PreNorm(dim, SwiGLU(dim, mlp_dim, drop=dropout)),
                 DropPath(drop_path) if drop_path > 0. else nn.Identity(),
-                DropPath(drop_path) if drop_path > 0. else nn.Identity()
+                DropPath(drop_path) if drop_path > 0. else nn.Identity(),
             ]))
         self.apply(self._init_weights)
 
     def _init_weights(self, m):
         if isinstance(m, nn.Linear):
             trunc_normal_(m.weight, std=.02)
-            if isinstance(m, nn.Linear) and m.bias is not None:
+            if m.bias is not None:
                 nn.init.constant_(m.bias, 0)
         elif isinstance(m, nn.LayerNorm):
             nn.init.constant_(m.bias, 0)
@@ -82,160 +71,136 @@ class GatedTransformer(nn.Module):
         return self.norm(x)
 
 
-class PredFormerLayer(nn.Module):
-    def __init__(self, dim, depth, heads, dim_head, mlp_dim, dropout=0., attn_dropout=0., drop_path=0.1):
-        super(PredFormerLayer, self).__init__()
+class ConditioningModule(nn.Module):
+    def __init__(self, dim, cond_dim):
+        super().__init__()
+        self.tec_mlp_1 = nn.Linear(dim, dim)
+        self.tec_mlp_2 = nn.Linear(dim, dim)
+        self.cov_mlp_1 = nn.Linear(cond_dim, dim)
+        self.cov_mlp_2 = nn.Linear(dim, dim)
+        self.act = nn.ReLU()
 
-        self.temporal_transformer_first = GatedTransformer(dim, depth, heads, dim_head,
-                                                           mlp_dim, dropout, attn_dropout, drop_path)
-        self.space_transformer = GatedTransformer(dim, depth, heads, dim_head,
-                                                  mlp_dim, dropout, attn_dropout, drop_path)
-        self.temporal_transformer_second = GatedTransformer(dim, depth, heads, dim_head,
-                                                            mlp_dim, dropout, attn_dropout, drop_path)
+    def forward(self, x, cond):
+        h_x = self.tec_mlp_2(self.act(self.tec_mlp_1(x)))
+        h_u = self.cov_mlp_2(self.act(self.cov_mlp_1(cond)))
+        return h_x + h_u
+
+
+class TSTEncoder(nn.Module):
+    def __init__(self, dim, depth, heads, dim_head, mlp_dim, dropout=0., attn_dropout=0., drop_path=0.):
+        super().__init__()
+        self.temporal_transformer_first = GatedTransformer(
+            dim, depth, heads, dim_head, mlp_dim, dropout, attn_dropout, drop_path)
+        self.space_transformer = GatedTransformer(
+            dim, depth, heads, dim_head, mlp_dim, dropout, attn_dropout, drop_path)
+        self.temporal_transformer_second = GatedTransformer(
+            dim, depth, heads, dim_head, mlp_dim, dropout, attn_dropout, drop_path)
 
     def forward(self, x):
         b, t, n, _ = x.shape
-        x_t, x_ori = x, x
-
-        # t branch (first temporal)
-        x_t = rearrange(x_t, 'b t n d -> b n t d')
+        x_t = rearrange(x, 'b t n d -> b n t d')
         x_t = rearrange(x_t, 'b n t d -> (b n) t d')
         x_t = self.temporal_transformer_first(x_t)
-
-        # s branch (space)
         x_ts = rearrange(x_t, '(b n) t d -> b n t d', b=b)
         x_ts = rearrange(x_ts, 'b n t d -> b t n d')
         x_ts = rearrange(x_ts, 'b t n d -> (b t) n d')
         x_ts = self.space_transformer(x_ts)
-
-        # t branch (second temporal)
         x_tst = rearrange(x_ts, '(b t) n d -> b t n d', b=b)
         x_tst = rearrange(x_tst, 'b t n d -> b n t d')
         x_tst = rearrange(x_tst, 'b n t d -> (b n) t d')
         x_tst = self.temporal_transformer_second(x_tst)
-
-        # ts output branch
         x_tst = rearrange(x_tst, '(b n) t d -> b n t d', b=b)
-        x_tst = rearrange(x_tst, 'b n t d -> b t n d', b=b)
-
-        # add residual connection, we only add this for human3.6m
-        # x_tst += x_ori
-
+        x_tst = rearrange(x_tst, 'b n t d -> b t n d')
         return x_tst
 
 
 def sinusoidal_embedding(n_channels, dim):
-    pe = torch.FloatTensor([[p / (10000 ** (2 * (i // 2) / dim)) for i in range(dim)]
-                            for p in range(n_channels)])
-    pe[:, 0::2] = torch.sin(pe[:, 0::2])
-    pe[:, 1::2] = torch.cos(pe[:, 1::2])
-    return rearrange(pe, '... -> 1 ...')
+    pe = torch.zeros(n_channels, dim)
+    position = torch.arange(0, n_channels).unsqueeze(1).float()
+    div_term = torch.exp(torch.arange(0, dim, 2).float() * -(torch.log(torch.tensor(10000.0)) / dim))
+    pe[:, 0::2] = torch.sin(position * div_term)
+    pe[:, 1::2] = torch.cos(position * div_term)
+    return pe
 
 
 class PredFormer_Model(nn.Module):
     def __init__(self, model_config, **kwargs):
         super().__init__()
-        self.image_height = model_config['height']
-        self.image_width = model_config['width']
+        self.height = model_config['height']
+        self.width = model_config['width']
         self.patch_size = model_config['patch_size']
-        self.num_patches_h = self.image_height // self.patch_size
-        self.num_patches_w = self.image_width // self.patch_size
+        self.num_patches_h = self.height // self.patch_size
+        self.num_patches_w = self.width // self.patch_size
         self.num_patches = self.num_patches_h * self.num_patches_w
         self.num_frames_in = model_config['pre_seq']
+        self.num_frames_out = model_config['aft_seq']
         self.dim = model_config['dim']
-        # 输入/输出通道
         self.num_channels = model_config.get('num_channels', model_config.get('in_channels', 1))
-        self.out_channels = model_config.get('out_channels', self.num_channels)
         self.heads = model_config['heads']
         self.dim_head = model_config['dim_head']
         self.dropout = model_config['dropout']
         self.attn_dropout = model_config['attn_dropout']
         self.drop_path = model_config['drop_path']
         self.scale_dim = model_config['scale_dim']
-        self.Ndepth = model_config['Ndepth']  # Ensure this is defined
-        self.depth = model_config['depth']  # Ensure this is defined
-
-        assert self.image_height % self.patch_size == 0, 'Image height must be divisible by the patch size.'
-        assert self.image_width % self.patch_size == 0, 'Image width must be divisible by the patch size.'
-        self.patch_dim = self.num_channels * self.patch_size ** 2
+        self.depth = model_config['depth']
+        self.cond_dim = model_config.get('cond_dim', 4)
+        if self.height % self.patch_size != 0 or self.width % self.patch_size != 0:
+            raise ValueError('spatial size must be divisible by patch size')
         self.to_patch_embedding = nn.Sequential(
             Rearrange('b t c (h p1) (w p2) -> b t (h w) (p1 p2 c)', p1=self.patch_size, p2=self.patch_size),
-            nn.Linear(self.patch_dim, self.dim),
+            nn.Linear(self.num_channels * self.patch_size ** 2, self.dim),
         )
-        # 条件向量投影到 embedding 维度（输入维度=2: KP, F10.7）
-        self.cond_proj = nn.Linear(2, self.dim)
-
-        self.pos_embedding = nn.Parameter(sinusoidal_embedding(self.num_frames_in * self.num_patches, self.dim),
-                                          requires_grad=False).view(1, self.num_frames_in, self.num_patches, self.dim)
-
-        self.blocks = nn.ModuleList([
-            PredFormerLayer(self.dim, self.depth, self.heads, self.dim_head, self.dim * self.scale_dim, self.dropout,
-                            self.attn_dropout, self.drop_path)
-            for i in range(self.Ndepth)
-        ])
-
-        self.mlp_head = nn.Sequential(
+        pos = sinusoidal_embedding(self.num_frames_in * self.num_patches, self.dim)
+        pos = pos.view(1, self.num_frames_in, self.num_patches, self.dim)
+        self.register_buffer('pos_embedding', pos, persistent=False)
+        self.conditioning = ConditioningModule(self.dim, self.cond_dim)
+        self.encoder = TSTEncoder(
+            self.dim, self.depth, self.heads, self.dim_head,
+            self.dim * self.scale_dim, self.dropout, self.attn_dropout, self.drop_path)
+        self.head_lower = nn.Sequential(
             nn.LayerNorm(self.dim),
-            nn.Linear(self.dim, self.out_channels * self.patch_size ** 2)
+            nn.Linear(self.dim, self.patch_size ** 2),
         )
+        self.head_upper = nn.Sequential(
+            nn.LayerNorm(self.dim),
+            nn.Linear(self.dim, self.patch_size ** 2),
+        )
+        self.apply(self._init_weights)
 
-    def forward(self, x, cond: torch.Tensor = None):
-        B, T, C, H, W = x.shape
+    def _init_weights(self, m):
+        if isinstance(m, nn.Linear):
+            trunc_normal_(m.weight, std=.02)
+            if m.bias is not None:
+                nn.init.constant_(m.bias, 0)
+        elif isinstance(m, nn.LayerNorm):
+            nn.init.constant_(m.bias, 0)
+            nn.init.constant_(m.weight, 1.0)
 
-        # Patch Embedding
+    def _decode(self, tokens, head, batch, time, height, width):
+        out = head(tokens.reshape(-1, self.dim))
+        out = out.view(batch, time, self.num_patches_h, self.num_patches_w, 1, self.patch_size, self.patch_size)
+        out = out.permute(0, 1, 4, 2, 5, 3, 6).reshape(batch, time, 1, height, width)
+        return out
+
+    def forward(self, x, cond=None):
+        batch, time, _, height, width = x.shape
+        if time != self.num_frames_in:
+            raise ValueError('input length must equal pre_seq')
         x = self.to_patch_embedding(x)
-
-        # Positional Embedding
-        x += self.pos_embedding.to(x.device)
-
-        # 条件向量加到每个时间步的 patch embedding 上
-        if cond is not None:
-            # cond: [B, T, 2] 或 [T, 2]（兼容无 batch 的外部传入）
-            if cond.dim() == 2:
-                cond = cond.unsqueeze(0).expand(B, T, -1)
-            assert cond.shape[:2] == (B, T), f"cond shape should be [B,T,2], got {cond.shape}"
-            cond_embed = self.cond_proj(cond)  # [B, T, dim]
-            cond_embed = cond_embed.unsqueeze(2).expand(-1, -1, self.num_patches, -1)  # [B, T, N, dim]
-            x = x + cond_embed
-
-        # PredFormer Encoder
-        for blk in self.blocks:
-            x = blk(x)
-
-        # MLP head
-        x = self.mlp_head(x.reshape(-1, self.dim))
-        x = x.view(B, T, self.num_patches_h, self.num_patches_w, self.out_channels, self.patch_size, self.patch_size)
-        x = x.permute(0, 1, 4, 2, 5, 3, 6).reshape(B, T, self.out_channels, H, W)
-
-        return x
-
-# model_config = {
-#     # image h w c
-#     'height': 64,
-#     'width': 64,
-#     'num_channels': 1,
-#     # video length in and out
-#     'pre_seq': 10,
-#     'after_seq': 10,
-#     # patch size
-#     'patch_size': 8,
-#     'dim': 256,
-#     'heads': 8,
-#     'dim_head': 32,
-#     # dropout
-#     'dropout': 0.0,
-#     'attn_dropout': 0.0,
-#     'drop_path': 0.0,
-#     'scale_dim': 4,
-#     # depth
-#     'depth': 1,
-#     'Ndepth': 24
-# }
-
-# model = PredFormer_Model(model_config)
-# x = torch.rand(1, 10, 1, 64, 64)
-# output = model(x)
-# print(output.shape)  # [B, T, C, H, W]
-# # # Calculate FLOPs
-# flops = FlopCountAnalysis(model, x)
-# print(f'Number of flops: {flop_count_table(flops)}')
+        x = x + self.pos_embedding.to(dtype=x.dtype)
+        if cond is None:
+            cond = x.new_zeros(batch, time, self.cond_dim)
+        elif cond.dim() == 2:
+            cond = cond.unsqueeze(0).expand(batch, time, -1)
+        if cond.shape[-1] != self.cond_dim or cond.shape[0] != batch or cond.shape[1] != time:
+            raise ValueError('cond must be [B, T, %d]' % self.cond_dim)
+        cond = cond.unsqueeze(2).expand(batch, time, self.num_patches, self.cond_dim)
+        x = self.conditioning(x, cond)
+        x = self.encoder(x)
+        lower = self._decode(x, self.head_lower, batch, time, height, width)
+        upper = self._decode(x, self.head_upper, batch, time, height, width)
+        lower, upper = torch.minimum(lower, upper), torch.maximum(lower, upper)
+        out = torch.cat([lower, upper], dim=2)
+        if self.num_frames_out < out.shape[1]:
+            out = out[:, -self.num_frames_out:]
+        return out

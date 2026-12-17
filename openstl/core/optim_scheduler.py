@@ -27,7 +27,7 @@ def get_parameter_groups(model, weight_decay=1e-5, skip_list=(), get_num_layer=N
 
     for name, param in model.named_parameters():
         if not param.requires_grad:
-            continue  # frozen weights
+            continue
         if len(param.shape) == 1 or name.endswith(".bias") or name in skip_list:
             group_name = "no_decay"
             this_weight_decay = 0.
@@ -67,7 +67,6 @@ def get_optim_scheduler(args, epoch, model, steps_per_epoch):
     opt_lower = args.opt.lower()
     weight_decay = args.weight_decay
 
-    # if weight_decay and filter_bias_and_bn:
     if args.filter_bias_and_bn:
         if hasattr(model, 'no_weight_decay'):
             skip = model.no_weight_decay()
@@ -133,7 +132,6 @@ def get_optim_scheduler(args, epoch, model, steps_per_epoch):
         lr_scheduler = optim.lr_scheduler.OneCycleLR(
             optimizer,
             max_lr=args.lr,
-            # total_steps=total_steps,
             total_steps=total_steps,
             final_div_factor=getattr(args, 'final_div_factor', 1e4))
         by_epoch = False
@@ -144,7 +142,7 @@ def get_optim_scheduler(args, epoch, model, steps_per_epoch):
             lr_min=args.min_lr,
             warmup_lr_init=args.warmup_lr,
             warmup_t=args.warmup_epoch,
-            t_in_epochs=True,  # update lr by_epoch
+            t_in_epochs=True,
             k_decay=getattr(args, 'lr_k_decay', 1.0))
     elif sched_lower == 'tanh':
         lr_scheduler = TanhLRScheduler(
@@ -153,7 +151,7 @@ def get_optim_scheduler(args, epoch, model, steps_per_epoch):
             lr_min=args.min_lr,
             warmup_lr_init=args.warmup_lr,
             warmup_t=args.warmup_epoch,
-            t_in_epochs=True)  # update lr by_epoch
+            t_in_epochs=True)
     elif sched_lower == 'step':
         lr_scheduler = StepLRScheduler(
             optimizer,
@@ -169,14 +167,13 @@ def get_optim_scheduler(args, epoch, model, steps_per_epoch):
             warmup_lr_init=args.warmup_lr,
             warmup_t=args.warmup_epoch)
     elif sched_lower == 'reducelr':
-        # Add ReduceLROnPlateau scheduler
         lr_scheduler = ReduceLROnPlateau(
             optimizer,
-            mode='min',  # or 'max', depending on your use case
-            factor=args.decay_rate,  # how much to reduce the LR by
-            patience=args.patience,  # how many epochs to wait before reducing
-            verbose=True,  # prints a message each time LR is reduced
-            min_lr=args.min_lr,  # lower bound on the learning rate
+            mode='min',
+            factor=args.decay_rate,
+            patience=args.patience,
+            verbose=True,
+            min_lr=args.min_lr,
         )
     else:
         assert False and "Invalid scheduler"

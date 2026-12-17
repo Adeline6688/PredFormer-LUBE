@@ -7,7 +7,6 @@ def parse_list(arg):
 def create_parser():
     parser = argparse.ArgumentParser(
         description='OpenSTL train/test a model')
-    # Set-up parameters
     parser.add_argument('--device', default='cuda', type=str,
                         help='Name of device to use for tensor computations (cuda/cpu)')
     parser.add_argument('--dist', action='store_true', default=False,
@@ -47,16 +46,15 @@ def create_parser():
     parser.add_argument('--port', type=int, default=29500,
                         help='port only works when launcher=="slurm"')
 
-    # dataset parameters
     parser.add_argument('--batch_size', '-b', default=16, type=int, help='Training batch size')
     parser.add_argument('--val_batch_size', '-vb', default=16, type=int, help='Validation batch size')
     parser.add_argument('--num_workers', default=4, type=int)
-    parser.add_argument('--data_root', default='./data')
+    parser.add_argument('--data_root', default=None)
     parser.add_argument('--dataname', '-d', default='mmnist', type=str,
                         help='Dataset name (default: "mmnist")')
     parser.add_argument('--pre_seq_length', default=None, type=int, help='Sequence length before prediction')
     parser.add_argument('--aft_seq_length', default=None, type=int, help='Sequence length after prediction')
-    parser.add_argument('--stride', default=12, type=int, help='Stride for sliding window sampling (default: 12)')
+    parser.add_argument('--stride', default=None, type=int, help='Stride for sliding window sampling (default: 12)')
     parser.add_argument('--total_length', default=None, type=int, help='Total Sequence length for prediction')
     parser.add_argument('--use_augment', action='store_true', default=False,
                         help='Whether to use image augmentations for training')
@@ -65,7 +63,6 @@ def create_parser():
     parser.add_argument('--drop_last', action='store_true', default=False,
                         help='Whether to drop the last batch in the val data loading')
 
-    # method parameters
     parser.add_argument('--method', '-m', default='quadformer', type=str,
                         choices=['ConvLSTM', 'convlstm', 'CrevNet', 'crevnet', 'DMVFN', 'dmvfn', 'E3DLSTM', 'e3dlstm',
                                  'MAU', 'mau', 'MIM', 'mim', 'PhyDNet', 'phydnet', 'PredNet', 'prednet',
@@ -78,19 +75,28 @@ def create_parser():
     parser.add_argument('--model_type', default=None, type=str,
                         help='Name of model for SimVP (default: None)')
     parser.add_argument('--drop', type=float, default=0.0, help='Dropout rate(default: 0.)')
-    # parser.add_argument('--drop_path', type=float, default=0.0, help='Drop path rate for SimVP (default: 0.)')
     parser.add_argument('--overwrite', action='store_true', default=False,
                         help='Whether to allow overwriting the provided config file with args')
-    # STGame parameters
     parser.add_argument('--alpha', type=float, default=0.1, 
                         help='coefficient of shaploss')
     parser.add_argument('--top_k', type=int, default=100, 
                         help='top_k indices for game theory')
+    
+    parser.add_argument('--tau_lower', type=float, default=0.05,
+                        help='Lower quantile threshold for quantile loss (default: 0.05)')
+    parser.add_argument('--tau_upper', type=float, default=0.96,
+                        help='Upper quantile threshold for quantile loss (default: 0.96)')
+    parser.add_argument('--min_width_penalty', type=float, default=0.1,
+                        help='Penalty weight for intervals that are too narrow (default: 0.1, set 0 to disable)')
+    parser.add_argument('--width_penalty_weight', type=float, default=0.01,
+                        help='Weight for interval width regularization to encourage wider intervals (default: 0.01, set 0 to disable)')
+    parser.add_argument('--width_penalty_mode', type=str, default='percentile',
+                        choices=['percentile', 'fixed'],
+                        help='Width penalty mode: percentile (只惩罚最窄的5%%,适应数据) or fixed (固定阈值,所有窄区间)')
 
-    # Training parameters (optimizer)
     parser.add_argument('--epoch', '-e', default=None, type=int, help='end epochs (default: 200)')
     parser.add_argument('--log_step', default=1, type=int, help='Log interval by step')
-    parser.add_argument('--opt', default='adam', type=str, metavar='OPTIMIZER',
+    parser.add_argument('--opt', default=None, type=str, metavar='OPTIMIZER',
                         help='Optimizer (default: "adam"')
     parser.add_argument('--opt_eps', default=None, type=float, metavar='EPSILON',
                         help='Optimizer epsilon (default: None, use opt default)')
@@ -108,8 +114,7 @@ def create_parser():
     parser.add_argument('--no_display_method_info', action='store_true', default=False,
                         help='Do not display method info')
 
-    # Training parameters (scheduler)
-    parser.add_argument('--sched', default='onecycle', type=str, metavar='SCHEDULER',
+    parser.add_argument('--sched', default=None, type=str, metavar='SCHEDULER',
                         help='LR scheduler (default: "onecycle"')
     parser.add_argument('--lr', default=None, type=float, help='Learning rate (default: 1e-3)')
     parser.add_argument('--lr_k_decay', type=float, default=1.0,
@@ -132,7 +137,6 @@ def create_parser():
     parser.add_argument('--patience', type=int, default=5, metavar='N',
                         help='epochs val loss do not decay, then decay learing rate')
 
-    # Drop Path parameters
     parser.add_argument('--drop_path', default=0.0, type=float, help='Drop path rate (stochastic depth rate)')
     parser.add_argument('--dropout', type=float, default=0.0, help='Dropout rate(default: 0.)')
     parser.add_argument('--cutoff', default=0, type=int, help='Epoch at which to cut off the drop path rate (used in early or late modes)')
@@ -146,7 +150,6 @@ def create_parser():
 
 def default_parser():
     default_values = {
-        # Set-up parameters
         'device': 'cuda',
         'dist': False,
         'display_step': 10,
@@ -170,27 +173,24 @@ def default_parser():
         'launcher': 'pytorch',
         'local_rank': 0,
         'port': 29500,
-        # dataset parameters
-        'batch_size': 4,  #改16改成了4
-        'val_batch_size': 4,  #改16改成了4
+        'batch_size': 4,
+        'val_batch_size': 4,
         'num_workers': 4,
         'data_root': './data',
         'dataname': 'mmnist',
-        'pre_seq_length': 36,  #改
+        'pre_seq_length': 27,
         'aft_seq_length': 1,
-        'stride': 1,
-        'total_length': 37,    #改，pre加aft  24加12
+        'stride': 12,
+        'total_length': 28,
         'use_augment': False,
         'use_prefetcher': False,
         'drop_last': False,
-        # method parameters
         'method': 'SimVP',
         'config_file': 'configs/mmnist/simvp/SimVP_gSTA.py',
         'model_type': 'gSTA',
         'drop': 0,
         'drop_path': 0,
         'overwrite': False,
-        # Training parameters (optimizer)
         'epoch': 200,
         'log_step': 1,
         'opt': 'adam',
@@ -202,7 +202,6 @@ def default_parser():
         'clip_mode': 'norm',
         'early_stop_epoch': -1,
         'no_display_method_info': False,
-        # Training parameters (scheduler)
         'sched': 'onecycle',
         'lr': 1e-3,
         'lr_k_decay': 1.0,

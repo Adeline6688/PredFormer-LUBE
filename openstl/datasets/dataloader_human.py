@@ -8,21 +8,8 @@ from torch.utils.data import Dataset
 
 from openstl.datasets.utils import create_loader
 
-# os.environ["CUDA_VISIBLE_DEVICES"] = "1"
 
 class HumanDataset(Dataset):
-    """ Human 3.6M Dataset
-        <http://vision.imar.ro/human3.6m/pami-h36m.pdf>`_
-
-    Args:
-        data_root (str): Path to the dataset.
-        list_path (str): Path to the txt list file.
-        image_size (int: The target resolution of Human3.6M images.
-        pre_seq_length (int): The input sequence length.
-        aft_seq_length (int): The output sequence length for prediction.
-        step (int): Sampling step in the time dimension (defaults to 5).
-        use_augment (bool): Whether to use augmentations (defaults to False).
-    """
 
     def __init__(self, data_root, list_path, image_size=256,
                  pre_seq_length=4, aft_seq_length=4, step=5, use_augment=False):
@@ -42,15 +29,12 @@ class HumanDataset(Dataset):
         self.std = None
 
     def _augment_seq(self, imgs, h, w):
-        """Augmentations for video"""
         ih, iw, _ = imgs[0].shape
-        # Random Crop
         length = len(imgs)
         x = np.random.randint(0, ih - h + 1)
         y = np.random.randint(0, iw - w + 1)
         for i in range(length):
             imgs[i] = imgs[i][x:x+h, y:y+w, :]
-        # Random Rotation
         if random.randint(-2, 1):
             for i in range(length):
                 imgs[i] = cv2.rotate(imgs[i], cv2.ROTATE_90_CLOCKWISE)
@@ -59,8 +43,7 @@ class HumanDataset(Dataset):
                 imgs[i] = cv2.rotate(imgs[i], cv2.ROTATE_90_COUNTERCLOCKWISE)
         elif random.randint(-2, 1):
             for i in range(length):
-                imgs[i] = cv2.flip(imgs[i], flipCode=1)  # horizontal flip
-        # to tensor
+                imgs[i] = cv2.flip(imgs[i], flipCode=1)
         for i in range(length):
             imgs[i] = torch.from_numpy(imgs[i].copy()).float()
         return imgs
@@ -83,7 +66,6 @@ class HumanDataset(Dataset):
         img_seq = []
         i = 0
         for j in range(begin, end, self.step):
-            # e.g., images/S11_Walking.60457274_001621.jpg
             base_str = '0' * (6 - len(str(j))) + str(j) + '.jpg'
             file_name = os.path.join(self.data_root, item_list[0] + base_str)
             image = cv2.imread(file_name)
@@ -92,14 +74,12 @@ class HumanDataset(Dataset):
             img_seq.append(image)
             i += 1
 
-        # augmentation
         if self.use_augment:
             img_seq = self._augment_seq(img_seq, h=self.image_size, w=self.image_size)
         else:
             img_seq = self._to_tensor(img_seq)
 
-        # transform
-        img_seq = torch.stack(img_seq, 0).permute(0, 3, 1, 2) / 255  # min-max to [0, 1]
+        img_seq = torch.stack(img_seq, 0).permute(0, 3, 1, 2) / 255
         data = img_seq[:self.pre_seq_length, ...]
         labels = img_seq[self.aft_seq_length:, ...]
 
@@ -145,12 +125,9 @@ if __name__ == '__main__':
                   use_prefetcher=False, distributed=False)
 
     print(len(dataloader_train), len(dataloader_test))
-    # 4587*16=73392 2146*4=8584
     for item in dataloader_train:
         print(item[0].shape, item[1].shape)
         break
     for item in dataloader_test:
         print(item[0].shape, item[1].shape)
         break
-    # torch.Size([16, 4, 3, 256, 256]) torch.Size([16, 4, 3, 256, 256])
-    # torch.Size([4, 4, 3, 256, 256]) torch.Size([4, 4, 3, 256, 256])

@@ -63,19 +63,6 @@ mv_data_map = {
 
 
 class WeatherBenchDataset(Dataset):
-    """Wheather Bench Dataset <http://arxiv.org/abs/2002.00469>`_
-
-    Args:
-        data_root (str): Path to the dataset.
-        data_name (str): Name of the weather modality in Wheather Bench.
-        training_time (list): The arrange of years for training.
-        idx_in (list): The list of input indices.
-        idx_out (list): The list of output indices to predict.
-        step (int): Sampling step in the time dimension.
-        level (int): Used level in the multi-variant version.
-        data_split (str): The resolution (degree) of Wheather Bench splits.
-        use_augment (bool): Whether to use augmentations (defaults to False).
-    """
 
     def __init__(self, data_root, data_name, training_time,
                  idx_in, idx_out, step=1, level=1, data_split='5_625',
@@ -104,7 +91,7 @@ class WeatherBenchDataset(Dataset):
 
         if isinstance(data_name, list):
             data_name = data_name[0]
-        if 'mv' in data_name:  # multi-variant version
+        if 'mv' in data_name:
             self.data_name = mv_data_map[data_name]
             self.data, self.mean, self.std = [], [], []
             for name in self.data_name:
@@ -115,7 +102,7 @@ class WeatherBenchDataset(Dataset):
             self.data = np.concatenate(self.data, axis=1)
             self.mean = np.concatenate(self.mean, axis=1)
             self.std = np.concatenate(self.std, axis=1)
-        else:  # single variant
+        else:
             self.data_name = data_name
             self.data, mean, std = self._load_data_xarray(data_name, single_variant=True)
             if self.mean is None:
@@ -125,7 +112,6 @@ class WeatherBenchDataset(Dataset):
             range(-idx_in[0], self.data.shape[0]-idx_out[-1]-1))
 
     def _load_data_xarray(self, data_name, single_variant=True):
-        """Loading full data with xarray"""
         if data_name != 'uv10':
             try:
                 dataset = xr.open_mfdataset(self.data_root+'/{}/{}*.nc'.format(
@@ -181,36 +167,28 @@ class WeatherBenchDataset(Dataset):
                 input_datasets.append(dataset.get(key).values[:, np.newaxis, :, :])
             data = np.concatenate(input_datasets, axis=1)
 
-        # uv10
         if len(data.shape) == 5:
             data = data.squeeze(1)
-        # humidity
         if data_name == 'r' and single_variant:
             data = data[:, -1:, ...]
-        # multi-variant level
         if not single_variant and isinstance(self.level, int):
             data = data[:, -self.level:, ...]
 
         mean = data.mean(axis=(0, 2, 3)).reshape(1, data.shape[1], 1, 1)
         std = data.std(axis=(0, 2, 3)).reshape(1, data.shape[1], 1, 1)
-        # mean = dataset.mean('time').mean(('lat', 'lon')).compute()[data_name].values
-        # std = dataset.std('time').mean(('lat', 'lon')).compute()[data_name].values
         data = (data - mean) / std
 
         return data, mean, std
 
     def _augment_seq(self, seqs, crop_scale=0.96):
-        """Augmentations as a video sequence"""
-        _, _, h, w = seqs.shape  # original shape, e.g., [4, 1, 128, 256]
+        _, _, h, w = seqs.shape
         seqs = F.interpolate(seqs, scale_factor=1 / crop_scale, mode='bilinear')
         _, _, ih, iw = seqs.shape
-        # Random Crop
         x = np.random.randint(0, ih - h + 1)
         y = np.random.randint(0, iw - w + 1)
         seqs = seqs[:, :, x:x+h, y:y+w]
-        # Random Flip
         if random.randint(0, 1):
-            seqs = torch.flip(seqs, dims=(3, ))  # horizontal flip
+            seqs = torch.flip(seqs, dims=(3, ))
         return seqs
 
     def __len__(self):
@@ -277,7 +255,7 @@ def load_data(batch_size,
                                      pin_memory=True, drop_last=True,
                                      num_workers=num_workers,
                                      distributed=distributed, use_prefetcher=use_prefetcher)
-    dataloader_vali = create_loader(test_set, # validation_set,
+    dataloader_vali = create_loader(test_set,
                                     batch_size=val_batch_size,
                                     shuffle=False, is_training=False,
                                     pin_memory=True, drop_last=drop_last,
@@ -294,12 +272,8 @@ def load_data(batch_size,
 
 
 if __name__ == '__main__':
-    # from openstl.core import metric
-    # data_split=['5_625', '1_40625']
     data_split=['5_625']
     data_name = 't2m'
-    # data_split=['5_625',]
-    # data_name = 'mv'
 
     for _split in data_split:
         step, level = 1, 1
@@ -316,20 +290,10 @@ if __name__ == '__main__':
                     idx_out=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
                     step=step, level=level, use_augment=False)
 
-        print(len(dataloader_train), len(dataloader_test)) # bs16-3284 1094 # bs1-52559 17495
+        print(len(dataloader_train), len(dataloader_test))
         for item in dataloader_train:
-            print(item[0].shape, item[1].shape) # [16, 12, 1, 32, 64] [16, 12, 1, 32, 64]
+            print(item[0].shape, item[1].shape)
             break
         for item in dataloader_test:
             print(item[0].shape, item[1].shape)
             break
-        # for item in dataloader_train:
-        #     print('train', item[0].shape)
-        #     if 'mv' in data_name:
-        #         _, log = metric(item[0].cpu().numpy(), item[1].cpu().numpy(),
-        #                         channel_names=dataloader_train.dataset.data_name, spatial_norm=True)
-        #         print(log)
-        #     break
-        # for item in dataloader_test:
-        #     print('test', item[0].shape)
-        #     break
